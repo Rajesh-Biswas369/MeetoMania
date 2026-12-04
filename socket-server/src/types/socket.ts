@@ -53,6 +53,7 @@ export interface StudyGoalItem {
   text: string;
   completed: boolean;
   createdBy: string;
+  createdByMateId?: string;
 }
 
 export type WhiteboardBackground = "chalkboard" | "white" | "math-grid" | "dot-grid";

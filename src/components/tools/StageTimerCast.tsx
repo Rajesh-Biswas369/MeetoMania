@@ -10,22 +10,29 @@ import type {
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { CircularTimerRing } from "@/components/ui/circular-timer-ring";
 import {
-  CheckSquare,
+  Check,
   Pause,
   Play,
   Plus,
   RotateCcw,
   Settings2,
-  Square,
   Trash2,
   X,
 } from "lucide-react";
+
+interface StageTimerPeerInfo {
+  name: string;
+  mateId: string;
+}
 
 interface StageTimerCastProps {
   mode: "pomodoro" | "generic-timer";
   pomodoro: PomodoroState;
   genericTimer: GenericTimerState;
   goals: StudyGoalItem[];
+  selfName: string;
+  selfMateId: string;
+  peers: StageTimerPeerInfo[];
   onPomodoroStart: () => void;
   onPomodoroPause: () => void;
   onPomodoroReset: (phase?: PomodoroPhase) => void;
@@ -49,6 +56,9 @@ export function StageTimerCast({
   pomodoro,
   genericTimer,
   goals,
+  selfName,
+  selfMateId,
+  peers,
   onPomodoroStart,
   onPomodoroPause,
   onPomodoroReset,
@@ -118,6 +128,154 @@ export function StageTimerCast({
     const id = setInterval(sync, 200);
     return () => clearInterval(id);
   }, [genericTimer]);
+
+  const isMyGoal = (g: StudyGoalItem) =>
+    g.createdByMateId
+      ? g.createdByMateId === selfMateId
+      : g.createdBy === selfName;
+
+  const myGoals = goals.filter(isMyGoal);
+  const otherGoals = goals.filter((g) => !isMyGoal(g));
+  const myDone = myGoals.filter((g) => g.completed).length;
+  const otherDone = otherGoals.filter((g) => g.completed).length;
+
+  const rightHeaderLabel =
+    peers.length === 1
+      ? `${peers[0].name} · ${peers[0].mateId}`
+      : peers.length > 1
+      ? `Participants (${peers.length})`
+      : "Partner / Peers";
+
+  const renderGoalRow = (g: StudyGoalItem, showAuthorTag: boolean) => (
+    <div
+      key={g.id}
+      className="flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#0E0E11] border border-white/[0.07]"
+    >
+      <button
+        type="button"
+        onClick={() => onToggleGoal(g.id)}
+        className="flex items-start gap-2 text-left min-w-0 flex-1 group"
+        title={g.completed ? "Mark incomplete" : "Mark completed (tick)"}
+      >
+        <span
+          className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+            g.completed
+              ? "bg-[#22C55E] border-[#22C55E] text-[#070709]"
+              : "bg-[#141418] border-white/[0.25] group-hover:border-[#FACC15]"
+          }`}
+        >
+          {g.completed && <Check className="w-3 h-3 stroke-[3]" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <span
+            className={`text-xs block break-words ${
+              g.completed ? "line-through text-[#5E5E69]" : "text-[#F5F5F7]"
+            }`}
+          >
+            {g.text}
+          </span>
+          {showAuthorTag && (
+            <span className="font-mono text-[9px] text-[#FACC15]/80">
+              {g.createdBy}
+              {g.createdByMateId ? ` · ${g.createdByMateId}` : ""}
+            </span>
+          )}
+        </div>
+      </button>
+      <button
+        type="button"
+        onClick={() => onDeleteGoal(g.id)}
+        className="text-[#5E5E69] hover:text-[#EF233C] transition-colors shrink-0 mt-0.5"
+        aria-label="Delete goal"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+
+  const sharedGoalsDifferenceSection = (
+    <div className="w-full max-w-2xl pt-4 border-t border-white/[0.06] space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#9E9EA9]">
+          Shared Study Goals · Individual Difference Table
+        </span>
+        <span className="font-mono text-[10px] text-[#FACC15]">
+          {myDone + otherDone}/{goals.length} TICKED
+        </span>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const t = goalInput.trim();
+          if (!t) return;
+          onAddGoal(t);
+          setGoalInput("");
+        }}
+        className="flex gap-2"
+      >
+        <input
+          type="text"
+          value={goalInput}
+          onChange={(e) => setGoalInput(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+          placeholder="Add your goal to the shared table..."
+          className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.08] text-xs text-[#F5F5F7] placeholder-[#5E5E69] focus:outline-none focus:border-[#EF233C]/50"
+        />
+        <button
+          type="submit"
+          disabled={!goalInput.trim()}
+          className="p-2 rounded-xl bg-[#1B1B21] hover:bg-[#24242C] border border-white/[0.1] text-[#F5F5F7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          aria-label="Add goal"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+      </form>
+
+      {/* 2-Column Difference Table with Central Straight Vertical Line */}
+      <div className="rounded-xl border border-white/[0.12] bg-[#141418] overflow-hidden">
+        <div className="grid grid-cols-2 divide-x divide-white/[0.18] border-b border-white/[0.12] bg-[#0B0B0E]">
+          <div className="px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+            <span className="text-[11px] font-semibold text-[#F5F5F7] truncate">
+              {selfName} (You)
+            </span>
+            <span className="font-mono text-[10px] text-[#EF233C] shrink-0">
+              {myDone}/{myGoals.length}
+            </span>
+          </div>
+          <div className="px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+            <span className="text-[11px] font-semibold text-[#FACC15] truncate">
+              {rightHeaderLabel}
+            </span>
+            <span className="font-mono text-[10px] text-[#FACC15] shrink-0">
+              {otherDone}/{otherGoals.length}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 divide-x divide-white/[0.18] min-h-[116px] max-h-44 overflow-y-auto">
+          <div className="p-2 space-y-1.5 min-w-0">
+            {myGoals.length === 0 ? (
+              <p className="text-[11px] text-[#5E5E69] text-center py-6">
+                No personal goals yet
+              </p>
+            ) : (
+              myGoals.map((g) => renderGoalRow(g, false))
+            )}
+          </div>
+          <div className="p-2 space-y-1.5 min-w-0">
+            {otherGoals.length === 0 ? (
+              <p className="text-[11px] text-[#5E5E69] text-center py-6">
+                Waiting for peer goals
+              </p>
+            ) : (
+              otherGoals.map((g) => renderGoalRow(g, peers.length !== 1))
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   if (mode === "pomodoro") {
     const isBreak = pomodoro.phase !== "work";
@@ -230,9 +388,9 @@ export function StageTimerCast({
               <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#5E5E69] mb-1">
                 {pomodoro.phase === "work" ? "Focus" : "Break"}
               </span>
-              <div className="font-mono tabular-nums leading-none tracking-tight text-5xl sm:text-6xl font-bold text-[#F5F5F7] flex items-center justify-center select-none">
+              <div className="font-mono tabular-nums leading-none tracking-tight text-5xl sm:text-6xl font-extrabold text-white flex items-center justify-center select-none">
                 <span>{String(mins).padStart(2, "0")}</span>
-                <span className="mx-1.5 text-[#5E5E69]">:</span>
+                <span className="mx-1.5 text-[#9E9EA9]">:</span>
                 <span>{String(secs).padStart(2, "0")}</span>
               </div>
               <span className="mt-1.5 font-mono text-[10px] tabular-nums text-[#9E9EA9]">
@@ -335,81 +493,7 @@ export function StageTimerCast({
             </form>
           )}
 
-          {/* Shared Study Goals */}
-          <div className="w-full max-w-md pt-4 border-t border-white/[0.06] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#5E5E69]">
-                Shared Study Goals
-              </span>
-              <span className="font-mono text-[10px] text-[#9E9EA9]">
-                {goals.filter((g) => g.completed).length}/{goals.length} DONE
-              </span>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const t = goalInput.trim();
-                if (!t) return;
-                onAddGoal(t);
-                setGoalInput("");
-              }}
-              className="flex gap-2"
-            >
-              <input
-                type="text"
-                value={goalInput}
-                onChange={(e) => setGoalInput(e.target.value)}
-                onKeyDown={(e) => e.stopPropagation()}
-                placeholder="Add a shared room goal..."
-                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.08] text-xs text-[#F5F5F7] placeholder-[#5E5E69] focus:outline-none focus:border-[#EF233C]/50"
-              />
-              <button
-                type="submit"
-                disabled={!goalInput.trim()}
-                className="p-2 rounded-xl bg-[#1B1B21] hover:bg-[#24242C] border border-white/[0.1] text-[#F5F5F7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                aria-label="Add goal"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </form>
-
-            <div className="space-y-1 max-h-36 overflow-y-auto">
-              {goals.map((g) => (
-                <div
-                  key={g.id}
-                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#141418] border border-white/[0.06]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onToggleGoal(g.id)}
-                    className="flex items-center gap-2.5 text-left min-w-0 flex-1"
-                  >
-                    {g.completed ? (
-                      <CheckSquare className="w-4 h-4 text-[#EF233C] shrink-0" />
-                    ) : (
-                      <Square className="w-4 h-4 text-[#5E5E69] shrink-0" />
-                    )}
-                    <span
-                      className={`text-xs truncate ${
-                        g.completed ? "line-through text-[#5E5E69]" : "text-[#F5F5F7]"
-                      }`}
-                    >
-                      {g.text}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteGoal(g.id)}
-                    className="text-[#5E5E69] hover:text-[#EF233C] transition-colors"
-                    aria-label="Delete goal"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+          {sharedGoalsDifferenceSection}
         </div>
       </div>
     );
@@ -495,11 +579,11 @@ export function StageTimerCast({
             <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#5E5E69] mb-1.5">
               {genericTimer.mode === "countdown" ? "Remaining" : "Elapsed"}
             </span>
-            <div className="font-mono tabular-nums leading-none tracking-tight text-3xl sm:text-4xl font-bold text-[#F5F5F7] flex items-center justify-center select-none">
+            <div className="font-mono tabular-nums leading-none tracking-tight text-4xl sm:text-5xl font-extrabold text-white flex items-center justify-center select-none">
               <span>{String(genH).padStart(2, "0")}</span>
-              <span className="mx-1 text-[#5E5E69]">:</span>
+              <span className="mx-1 text-[#9E9EA9]">:</span>
               <span>{String(genM).padStart(2, "0")}</span>
-              <span className="mx-1 text-[#5E5E69]">:</span>
+              <span className="mx-1 text-[#9E9EA9]">:</span>
               <span>{String(genS).padStart(2, "0")}</span>
             </div>
             {genericTimer.mode === "countdown" && (
@@ -602,6 +686,8 @@ export function StageTimerCast({
             </form>
           </div>
         )}
+
+        {sharedGoalsDifferenceSection}
       </div>
     </div>
   );

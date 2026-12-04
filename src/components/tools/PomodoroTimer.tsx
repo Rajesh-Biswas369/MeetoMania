@@ -66,12 +66,12 @@ export function PomodoroTimer({
       >
         <CircularTimerRing
           progress={pct}
-          size={18}
-          strokeWidth={2.5}
+          size={20}
+          strokeWidth={3}
           variant={isBreak ? "break" : "focus"}
         />
         <span
-          className={`font-mono text-[10px] uppercase tracking-wider ${
+          className={`font-mono text-[10px] font-bold uppercase tracking-wider ${
             isBreak ? "text-[#FACC15]" : "text-[#9E9EA9]"
           }`}
         >
@@ -81,9 +81,9 @@ export function PomodoroTimer({
             ? "SHORT"
             : "LONG"}
         </span>
-        <span className="font-mono tabular-nums leading-none tracking-tight text-xs font-semibold text-[#F5F5F7] inline-flex items-center select-none">
+        <span className="font-mono tabular-nums leading-none tracking-tight text-sm font-extrabold text-white inline-flex items-center select-none">
           <span>{String(mins).padStart(2, "0")}</span>
-          <span className="mx-0.5 text-[#5E5E69]">:</span>
+          <span className="mx-0.5 text-[#9E9EA9]">:</span>
           <span>{String(secs).padStart(2, "0")}</span>
         </span>
         <span className="font-mono text-[10px] text-[#5E5E69]">

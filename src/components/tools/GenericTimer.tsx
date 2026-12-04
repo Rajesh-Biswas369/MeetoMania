@@ -103,7 +103,7 @@ export function GenericTimer({
       </div>
 
       <div className="text-center py-3 rounded-xl bg-[#0E0E11] border border-white/[0.08]">
-        <div className="font-mono tabular-nums text-3xl font-bold text-[#F5F5F7] tracking-wider">
+        <div className="font-mono tabular-nums text-3xl font-extrabold text-white tracking-wider">
           {formatHMS(displayMs)}
         </div>
         <div className="mt-3 flex items-center justify-center gap-2">

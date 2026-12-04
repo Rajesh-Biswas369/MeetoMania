@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { RoomPeer } from "@/types/socket";
 import { applyMediaSinkId } from "@/hooks/useMediaDevices";
-import { EyeOff, Hand, Maximize2, MicOff, Minimize2, MonitorUp } from "lucide-react";
+import { EyeOff, GripVertical, Hand, Maximize2, MicOff, Minimize2, MonitorUp } from "lucide-react";
 
 export interface GridParticipant {
   socketId: string;
@@ -23,6 +23,10 @@ interface VideoTileProps extends GridParticipant {
   enlarged?: boolean;
   pauseVideoWhenIdle?: boolean;
   speakerId?: string;
+  draggableTile?: boolean;
+  onTileDragStart?: (socketId: string) => void;
+  onTileDragEnd?: () => void;
+  onTileDrop?: (targetSocketId: string) => void;
   onToggleEnlarge?: (socketId: string) => void;
   onToggleHide?: (socketId: string) => void;
 }
@@ -101,6 +105,10 @@ export function VideoTile({
   enlarged = false,
   pauseVideoWhenIdle = false,
   speakerId,
+  draggableTile = false,
+  onTileDragStart,
+  onTileDragEnd,
+  onTileDrop,
   onToggleEnlarge,
   onToggleHide,
 }: VideoTileProps) {
@@ -141,7 +149,30 @@ export function VideoTile({
 
   return (
     <div
-      className={`group relative rounded-[12px] overflow-hidden bg-[#121216] transition-all duration-200 flex items-center justify-center ${enlarged
+      draggable={Boolean(draggableTile && !enlarged)}
+      onDragStart={(e) => {
+        if (!draggableTile || enlarged) return;
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", socketId);
+        onTileDragStart?.(socketId);
+      }}
+      onDragEnd={() => onTileDragEnd?.()}
+      onDragOver={(e) => {
+        if (!onTileDrop) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
+      onDrop={(e) => {
+        if (!onTileDrop) return;
+        e.preventDefault();
+        const draggedId = e.dataTransfer.getData("text/plain");
+        if (draggedId && draggedId !== socketId) {
+          onTileDrop(socketId);
+        }
+      }}
+      className={`group relative rounded-[12px] overflow-hidden bg-[#121216] transition-all duration-200 flex items-center justify-center ${
+        draggableTile && !enlarged ? "cursor-grab active:cursor-grabbing" : ""
+      } ${enlarged
         ? "w-full h-full min-h-[260px]"
         : compact
           ? "h-32 sm:h-36 w-full min-w-[170px] sm:min-w-0"
@@ -225,6 +256,14 @@ export function VideoTile({
               <EyeOff className="w-3 h-3" />
             </button>
           )}
+          {draggableTile && !enlarged && (
+            <span
+              className="p-1 rounded-lg bg-[#070709]/70 border border-white/[0.08] text-[#9E9EA9] backdrop-blur-md"
+              title="Drag screen left or right"
+            >
+              <GripVertical className="w-3 h-3" />
+            </span>
+          )}
         </div>
       )}
 
@@ -282,6 +321,10 @@ interface VideoGridProps {
   filmstrip?: boolean;
   pauseVideoWhenIdle?: boolean;
   speakerId?: string;
+  draggableTiles?: boolean;
+  onTileDragStart?: (socketId: string) => void;
+  onTileDragEnd?: () => void;
+  onTileDrop?: (targetSocketId: string) => void;
   onToggleEnlarge?: (socketId: string) => void;
   onToggleHide?: (socketId: string) => void;
 }
@@ -296,6 +339,10 @@ export function VideoGrid({
   filmstrip = false,
   pauseVideoWhenIdle = false,
   speakerId,
+  draggableTiles = false,
+  onTileDragStart,
+  onTileDragEnd,
+  onTileDrop,
   onToggleEnlarge,
   onToggleHide,
 }: VideoGridProps) {
@@ -342,6 +389,10 @@ export function VideoGrid({
             compact
             pauseVideoWhenIdle={pauseVideoWhenIdle}
             speakerId={speakerId}
+            draggableTile={draggableTiles}
+            onTileDragStart={onTileDragStart}
+            onTileDragEnd={onTileDragEnd}
+            onTileDrop={onTileDrop}
             onToggleEnlarge={onToggleEnlarge}
             onToggleHide={onToggleHide}
           />
@@ -360,6 +411,10 @@ export function VideoGrid({
             compact
             pauseVideoWhenIdle={pauseVideoWhenIdle}
             speakerId={speakerId}
+            draggableTile={draggableTiles}
+            onTileDragStart={onTileDragStart}
+            onTileDragEnd={onTileDragEnd}
+            onTileDrop={onTileDrop}
             onToggleEnlarge={onToggleEnlarge}
             onToggleHide={onToggleHide}
           />
@@ -388,6 +443,10 @@ export function VideoGrid({
           {...item}
           pauseVideoWhenIdle={pauseVideoWhenIdle}
           speakerId={speakerId}
+          draggableTile={draggableTiles}
+          onTileDragStart={onTileDragStart}
+          onTileDragEnd={onTileDragEnd}
+          onTileDrop={onTileDrop}
           onToggleEnlarge={onToggleEnlarge}
           onToggleHide={onToggleHide}
         />

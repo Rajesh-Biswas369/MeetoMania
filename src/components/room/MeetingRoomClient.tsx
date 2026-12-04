@@ -198,6 +198,9 @@ export function MeetingRoomClient({
   const [hiddenSocketIds, setHiddenSocketIds] = useState<Set<string>>(() => new Set());
   const [allTilesHidden, setAllTilesHidden] = useState(false);
   const [screenHiddenLocally, setScreenHiddenLocally] = useState(false);
+  const [sideOverrides, setSideOverrides] = useState<Record<string, "left" | "right">>({});
+  const [tileOrder, setTileOrder] = useState<string[]>([]);
+  const [draggingSocketId, setDraggingSocketId] = useState<string | null>(null);
 
   const [pomodoro, setPomodoro] = useState<PomodoroState>({
     phase: "work",
@@ -612,7 +615,7 @@ export function MeetingRoomClient({
       for (const [peerSocketId, pc] of pcsRef.current.entries()) {
         const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
         if (audioSender) {
-          await audioSender.replaceTrack(newTrack).catch(() => {});
+          await audioSender.replaceTrack(newTrack).catch(() => { });
         } else if (newTrack) {
           pc.addTrack(newTrack, targetStream);
           const offer = await pc.createOffer().catch(() => null);
@@ -704,7 +707,7 @@ export function MeetingRoomClient({
         for (const [peerSocketId, pc] of pcsRef.current.entries()) {
           const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
           if (videoSender) {
-            await videoSender.replaceTrack(res.track).catch(() => {});
+            await videoSender.replaceTrack(res.track).catch(() => { });
           } else {
             pc.addTrack(res.track, updatedStream);
             const offer = await pc.createOffer().catch(() => null);
@@ -727,68 +730,137 @@ export function MeetingRoomClient({
     saveDevicePref(PREF_SPEAKER_KEY, newSpeakerId);
   }, []);
 
-  const handleToggleMic = useCallback(() => {
+  const replaceVideoTrackForPeers = useCallback(
+    async (newTrack: MediaStreamTrack | null, targetStream?: MediaStream | null) => {
+      const socket = getSocket();
+      const streamForAdd = targetStream || screenStreamRef.current || localStreamRef.current;
+      for (const [peerSocketId, pc] of pcsRef.current.entries()) {
+        const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
+        if (videoSender) {
+          await videoSender.replaceTrack(newTrack).catch(() => {});
+        } else if (newTrack && streamForAdd) {
+          pc.addTrack(newTrack, streamForAdd);
+          const offer = await pc.createOffer().catch(() => null);
+          if (offer) {
+            await pc.setLocalDescription(offer);
+            socket.emit("webrtc:offer", {
+              targetSocketId: peerSocketId,
+              sdp: pc.localDescription,
+            });
+          }
+        }
+      }
+    },
+    []
+  );
+
+  const handleToggleMic = useCallback(async () => {
     const stream = localStreamRef.current;
     const audioTracks = stream?.getAudioTracks() ?? [];
     if (audioTracks.length === 0) {
-      addToast({
-        type: "info",
-        title: "No microphone track available",
-        description: "Joined in listen-only mode.",
-      });
+      const res = await acquireAudioTrackWithFallback(selectedMicId || undefined);
+      await refreshDevices();
+      if (!res.track) {
+        addToast({
+          type: "error",
+          title: "Microphone permission required",
+          description:
+            res.fallbackReason || "Allow microphone access in your browser settings.",
+        });
+        return;
+      }
+      if (res.fallbackReason) {
+        addToast({
+          type: "info",
+          title: "Microphone connected",
+          description: res.fallbackReason,
+        });
+      }
+      res.track.enabled = true;
+      const updatedStream = new MediaStream([
+        res.track,
+        ...(stream?.getVideoTracks() ?? []),
+      ]);
+      localStreamRef.current = updatedStream;
+      setLocalDisplayStream(updatedStream);
+      if (res.usedDeviceId && !selectedMicId) {
+        setSelectedMicId(res.usedDeviceId);
+        saveDevicePref(PREF_MIC_KEY, res.usedDeviceId);
+      }
+      setMicOn(true);
+      await replaceAudioTrackForPeers(res.track, updatedStream);
+      getSocket().emit("media:toggle", { roomCode, micOn: true });
       return;
     }
+
     const next = !micOn;
     audioTracks.forEach((t) => {
       t.enabled = next;
     });
     setMicOn(next);
     getSocket().emit("media:toggle", { roomCode, micOn: next });
-  }, [micOn, roomCode, addToast]);
+  }, [
+    micOn,
+    roomCode,
+    selectedMicId,
+    addToast,
+    refreshDevices,
+    replaceAudioTrackForPeers,
+  ]);
 
-  const handleToggleCam = useCallback(() => {
+  const handleToggleCam = useCallback(async () => {
     const stream = localStreamRef.current;
     const videoTracks = stream?.getVideoTracks() ?? [];
     if (videoTracks.length === 0) {
-      addToast({
-        type: "info",
-        title: "No camera track available",
-        description: "Joined without camera permissions.",
-      });
+      const res = await acquireVideoTrackWithFallback(selectedCamId || undefined);
+      await refreshDevices();
+      if (!res.track) {
+        addToast({
+          type: "error",
+          title: "Camera permission required",
+          description: "Allow camera access in your browser settings and try again.",
+        });
+        return;
+      }
+      res.track.enabled = true;
+      const updatedStream = new MediaStream([
+        ...(stream?.getAudioTracks() ?? []),
+        res.track,
+      ]);
+      localStreamRef.current = updatedStream;
+      setLocalDisplayStream(updatedStream);
+      if (res.usedDeviceId && !selectedCamId) {
+        setSelectedCamId(res.usedDeviceId);
+        saveDevicePref(PREF_CAM_KEY, res.usedDeviceId);
+      }
+      setCamOn(true);
+      if (!screenSharing) {
+        await replaceVideoTrackForPeers(res.track, updatedStream);
+      }
+      getSocket().emit("media:toggle", { roomCode, camOn: true });
       return;
     }
+
     const next = !camOn;
     videoTracks.forEach((t) => {
       t.enabled = next;
     });
     setCamOn(next);
     getSocket().emit("media:toggle", { roomCode, camOn: next });
-  }, [camOn, roomCode, addToast]);
+  }, [
+    camOn,
+    roomCode,
+    selectedCamId,
+    screenSharing,
+    addToast,
+    refreshDevices,
+    replaceVideoTrackForPeers,
+  ]);
 
   const handleToggleHand = () => {
     const next = !handRaised;
     setHandRaised(next);
     getSocket().emit("hand:toggle", { roomCode, handRaised: next });
-  };
-
-  const replaceVideoTrackForPeers = async (newTrack: MediaStreamTrack | null) => {
-    const socket = getSocket();
-    for (const [peerSocketId, pc] of pcsRef.current.entries()) {
-      const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
-      if (videoSender) {
-        await videoSender.replaceTrack(newTrack).catch(() => { });
-      } else if (newTrack && screenStreamRef.current) {
-        pc.addTrack(newTrack, screenStreamRef.current);
-        const offer = await pc.createOffer().catch(() => null);
-        if (offer) {
-          await pc.setLocalDescription(offer);
-          socket.emit("webrtc:offer", {
-            targetSocketId: peerSocketId,
-            sdp: pc.localDescription,
-          });
-        }
-      }
-    }
   };
 
   const stopScreenShare = useCallback(async () => {
@@ -799,7 +871,7 @@ export function MeetingRoomClient({
     const camTrack = localStreamRef.current?.getVideoTracks()[0] ?? null;
     await replaceVideoTrackForPeers(camTrack);
     getSocket().emit("screen:toggle", { roomCode, screenSharing: false });
-  }, [roomCode]);
+  }, [roomCode, replaceVideoTrackForPeers]);
 
   const handleToggleScreen = useCallback(async () => {
     if (screenSharing) {
@@ -828,7 +900,7 @@ export function MeetingRoomClient({
     } catch {
       addToast({ type: "info", title: "Screen sharing cancelled" });
     }
-  }, [screenSharing, stopScreenShare, roomCode, addToast]);
+  }, [screenSharing, stopScreenShare, roomCode, addToast, replaceVideoTrackForPeers]);
 
   const handleSetStage = useCallback(
     (mode: StageMode) => {
@@ -846,551 +918,632 @@ export function MeetingRoomClient({
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
       const k = e.key.toLowerCase();
-      if (k === "m") handleToggleMic();
-      else if (k === "v") handleToggleCam();
-      else if (k === "s") void handleToggleScreen();
-      else if (k === "w") handleSetStage(stageMode === "whiteboard" ? "none" : "whiteboard");
-      else if (k === "p") handleSetStage(stageMode === "pomodoro" ? "none" : "pomodoro");
-      else if (k === "t") handleSetStage(stageMode === "generic-timer" ? "none" : "generic-timer");
-      else if (k === "a") setAiOpen((v) => !v);
-      else if (k === "c") setChatOpen((v) => !v);
-      else if (k === "u") setParticipantsOpen((v) => !v);
-      else if (e.key === "Escape") setEnlargedSocketId(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [joined, stageMode, handleToggleMic, handleToggleCam, handleToggleScreen, handleSetStage]);
-
-  const handleLeave = () => {
-    getSocket().emit("room:leave", { roomCode });
-    stopAllMedia();
-    router.push("/dashboard");
+      if (k === "m") void handleToggleMic();
+      else if (k === "v") void handleToggleCam();
+    else if (k === "s") void handleToggleScreen();
+    else if (k === "w") handleSetStage(stageMode === "whiteboard" ? "none" : "whiteboard");
+    else if (k === "p") handleSetStage(stageMode === "pomodoro" ? "none" : "pomodoro");
+    else if (k === "t") handleSetStage(stageMode === "generic-timer" ? "none" : "generic-timer");
+    else if (k === "a") setAiOpen((v) => !v);
+    else if (k === "c") setChatOpen((v) => !v);
+    else if (k === "u") setParticipantsOpen((v) => !v);
+    else if (e.key === "Escape") setEnlargedSocketId(null);
   };
+  window.addEventListener("keydown", onKeyDown);
+  return () => window.removeEventListener("keydown", onKeyDown);
+}, [joined, stageMode, handleToggleMic, handleToggleCam, handleToggleScreen, handleSetStage]);
 
-  const remoteSharer = useMemo(() => peers.find((p) => p.screenSharing), [peers]);
+const handleLeave = () => {
+  getSocket().emit("room:leave", { roomCode });
+  stopAllMedia();
+  router.push("/dashboard");
+};
 
-  // Reset local screen-hide flag when screen sharing stops
-  useEffect(() => {
-    if (!screenSharing && !remoteSharer) {
-      setScreenHiddenLocally(false);
+const remoteSharer = useMemo(() => peers.find((p) => p.screenSharing), [peers]);
+
+// Reset local screen-hide flag when screen sharing stops
+useEffect(() => {
+  if (!screenSharing && !remoteSharer) {
+    setScreenHiddenLocally(false);
+  }
+}, [screenSharing, remoteSharer]);
+
+const handleToggleEnlarge = useCallback((socketId: string) => {
+  setEnlargedSocketId((prev) => (prev === socketId ? null : socketId));
+  setHiddenSocketIds((prev) => {
+    if (!prev.has(socketId)) return prev;
+    const next = new Set(prev);
+    next.delete(socketId);
+    return next;
+  });
+}, []);
+
+const handleToggleHideParticipant = useCallback((socketId: string) => {
+  setEnlargedSocketId((prev) => (prev === socketId ? null : prev));
+  setHiddenSocketIds((prev) => {
+    const next = new Set(prev);
+    if (next.has(socketId)) next.delete(socketId);
+    else next.add(socketId);
+    return next;
+  });
+}, []);
+
+const stageActive =
+  stageMode !== "none" ||
+  Boolean(enlargedSocketId) ||
+  (!screenHiddenLocally && (screenSharing || Boolean(remoteSharer)));
+const ecoBandwidthActive = 1 + peers.length >= 5;
+// Never pause participants' live camera streams when opening Whiteboard or Timers
+const pauseRemoteIdleVideo = false;
+
+// $0 P2P Bandwidth Optimization: constrain outgoing video to 360p @ 15fps (~350 kbps) for 5+ participants
+useEffect(() => {
+  if (!joined) return;
+  const videoTrack = localStreamRef.current?.getVideoTracks()[0];
+  if (videoTrack && !screenSharing) {
+    videoTrack
+      .applyConstraints(
+        ecoBandwidthActive
+          ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15 } }
+          : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+      )
+      .catch(() => { });
+  }
+
+  for (const pc of pcsRef.current.values()) {
+    const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
+    if (!videoSender) continue;
+    const params = videoSender.getParameters();
+    if (!params.encodings || params.encodings.length === 0) {
+      params.encodings = [{}];
     }
-  }, [screenSharing, remoteSharer]);
-
-  const handleToggleEnlarge = useCallback((socketId: string) => {
-    setEnlargedSocketId((prev) => (prev === socketId ? null : socketId));
-    setHiddenSocketIds((prev) => {
-      if (!prev.has(socketId)) return prev;
-      const next = new Set(prev);
-      next.delete(socketId);
-      return next;
-    });
-  }, []);
-
-  const handleToggleHideParticipant = useCallback((socketId: string) => {
-    setEnlargedSocketId((prev) => (prev === socketId ? null : prev));
-    setHiddenSocketIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(socketId)) next.delete(socketId);
-      else next.add(socketId);
-      return next;
-    });
-  }, []);
-
-  const stageActive =
-    stageMode !== "none" ||
-    Boolean(enlargedSocketId) ||
-    (!screenHiddenLocally && (screenSharing || Boolean(remoteSharer)));
-  const ecoBandwidthActive = 1 + peers.length >= 5;
-  const pauseRemoteIdleVideo =
-    screenSharing || Boolean(remoteSharer) || stageMode === "whiteboard";
-
-  // $0 P2P Bandwidth Optimization: constrain outgoing video to 360p @ 15fps (~350 kbps) for 5+ participants
-  useEffect(() => {
-    if (!joined) return;
-    const videoTrack = localStreamRef.current?.getVideoTracks()[0];
-    if (videoTrack && !screenSharing) {
-      videoTrack
-        .applyConstraints(
-          ecoBandwidthActive
-            ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15 } }
-            : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
-        )
-        .catch(() => { });
+    if (ecoBandwidthActive && !screenSharing) {
+      params.encodings[0].maxBitrate = 350_000;
+    } else {
+      delete params.encodings[0].maxBitrate;
     }
+    videoSender.setParameters(params).catch(() => { });
+  }
+}, [joined, ecoBandwidthActive, screenSharing, peers.length]);
 
-    for (const pc of pcsRef.current.values()) {
-      const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
-      if (!videoSender) continue;
-      const params = videoSender.getParameters();
-      if (!params.encodings || params.encodings.length === 0) {
-        params.encodings = [{}];
-      }
-      if (ecoBandwidthActive && !screenSharing) {
-        params.encodings[0].maxBitrate = 350_000;
-      } else {
-        delete params.encodings[0].maxBitrate;
-      }
-      videoSender.setParameters(params).catch(() => { });
-    }
-  }, [joined, ecoBandwidthActive, screenSharing, peers.length]);
-
-  // Build unified participant list and split Left / Right around Central Stage
-  const allParticipants: GridParticipant[] = useMemo(
-    () => [
-      {
-        socketId: "local",
-        name: userName,
-        mateId: userMateId,
-        avatar: userAvatar,
-        stream: localDisplayStream,
-        isLocal: true,
-        micOn,
-        camOn,
-        handRaised,
-        screenSharing,
-      },
-      ...peers.map((p) => ({
-        socketId: p.socketId,
-        name: p.name,
-        mateId: p.mateId,
-        avatar: p.avatar,
-        stream: remoteStreams[p.socketId] ?? null,
-        isLocal: false,
-        micOn: p.micOn,
-        camOn: p.camOn,
-        handRaised: p.handRaised,
-        screenSharing: p.screenSharing,
-      })),
-    ],
-    [
-      userName,
-      userMateId,
-      userAvatar,
-      localDisplayStream,
+// Build unified participant list and split Left / Right around Central Stage
+const allParticipants: GridParticipant[] = useMemo(
+  () => [
+    {
+      socketId: "local",
+      name: userName,
+      mateId: userMateId,
+      avatar: userAvatar,
+      stream: localDisplayStream,
+      isLocal: true,
       micOn,
       camOn,
       handRaised,
       screenSharing,
-      peers,
-      remoteStreams,
-    ]
+    },
+    ...peers.map((p) => ({
+      socketId: p.socketId,
+      name: p.name,
+      mateId: p.mateId,
+      avatar: p.avatar,
+      stream: remoteStreams[p.socketId] ?? null,
+      isLocal: false,
+      micOn: p.micOn,
+      camOn: p.camOn,
+      handRaised: p.handRaised,
+      screenSharing: p.screenSharing,
+    })),
+  ],
+  [
+    userName,
+    userMateId,
+    userAvatar,
+    localDisplayStream,
+    micOn,
+    camOn,
+    handRaised,
+    screenSharing,
+    peers,
+    remoteStreams,
+  ]
+);
+
+const enlargedParticipant = useMemo(
+  () =>
+    enlargedSocketId
+      ? allParticipants.find((p) => p.socketId === enlargedSocketId) ?? null
+      : null,
+  [allParticipants, enlargedSocketId]
+);
+
+const visibleParticipants = useMemo(() => {
+  if (allTilesHidden) return [];
+  const filtered = allParticipants.filter(
+    (p) => !hiddenSocketIds.has(p.socketId) && p.socketId !== enlargedSocketId
   );
+  if (tileOrder.length === 0) return filtered;
+  const rank = new Map(tileOrder.map((id, idx) => [id, idx]));
+  return [...filtered].sort((a, b) => {
+    const ra = rank.get(a.socketId) ?? Number.MAX_SAFE_INTEGER;
+    const rb = rank.get(b.socketId) ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
+}, [allParticipants, allTilesHidden, hiddenSocketIds, enlargedSocketId, tileOrder]);
 
-  const enlargedParticipant = useMemo(
-    () =>
-      enlargedSocketId
-        ? allParticipants.find((p) => p.socketId === enlargedSocketId) ?? null
-        : null,
-    [allParticipants, enlargedSocketId]
-  );
-
-  const visibleParticipants = useMemo(() => {
-    if (allTilesHidden) return [];
-    return allParticipants.filter(
-      (p) => !hiddenSocketIds.has(p.socketId) && p.socketId !== enlargedSocketId
-    );
-  }, [allParticipants, allTilesHidden, hiddenSocketIds, enlargedSocketId]);
-
-  // Evenly surround the central screen on Left & Right based on visible participant count
-  const { leftParticipants, rightParticipants } = useMemo(() => {
-    if (visibleParticipants.length === 0) {
-      return { leftParticipants: [] as GridParticipant[], rightParticipants: [] as GridParticipant[] };
-    }
-    if (visibleParticipants.length === 1) {
-      return {
-        leftParticipants: visibleParticipants,
-        rightParticipants: [] as GridParticipant[],
-      };
-    }
-    const left: GridParticipant[] = [];
-    const right: GridParticipant[] = [];
-    visibleParticipants.forEach((p, idx) => {
-      if (idx % 2 === 0) left.push(p);
-      else right.push(p);
-    });
-    return { leftParticipants: left, rightParticipants: right };
-  }, [visibleParticipants]);
-
-  if (!joined) {
-    return (
-      <PreJoinLobby
-        roomCode={roomCode}
-        title={initialTitle}
-        subject={initialSubject}
-        userName={userName}
-        userMateId={userMateId}
-        onJoin={handleJoinFromLobby}
-      />
-    );
+// Distribute participants Left / Right around Central Stage (respecting local drag sideOverrides)
+const { leftParticipants, rightParticipants } = useMemo(() => {
+  if (visibleParticipants.length === 0) {
+    return { leftParticipants: [] as GridParticipant[], rightParticipants: [] as GridParticipant[] };
   }
+  const left: GridParticipant[] = [];
+  const right: GridParticipant[] = [];
+  visibleParticipants.forEach((p, idx) => {
+    const side = sideOverrides[p.socketId] ?? (idx % 2 === 0 ? "left" : "right");
+    if (side === "left") left.push(p);
+    else right.push(p);
+  });
+  return { leftParticipants: left, rightParticipants: right };
+}, [visibleParticipants, sideOverrides]);
 
+const handleDropToSide = useCallback(
+  (side: "left" | "right", draggedId?: string) => {
+    const id = draggedId || draggingSocketId;
+    if (!id) return;
+    setSideOverrides((prev) => ({ ...prev, [id]: side }));
+    setDraggingSocketId(null);
+  },
+  [draggingSocketId]
+);
+
+const handleSwapTilesInGrid = useCallback(
+  (targetSocketId: string) => {
+    const sourceId = draggingSocketId;
+    if (!sourceId || sourceId === targetSocketId) return;
+    const currentOrder = visibleParticipants.map((p) => p.socketId);
+    const srcIdx = currentOrder.indexOf(sourceId);
+    const tgtIdx = currentOrder.indexOf(targetSocketId);
+    if (srcIdx === -1 || tgtIdx === -1) return;
+    const next = [...currentOrder];
+    [next[srcIdx], next[tgtIdx]] = [next[tgtIdx], next[srcIdx]];
+    setTileOrder(next);
+    setDraggingSocketId(null);
+  },
+  [draggingSocketId, visibleParticipants]
+);
+
+if (!joined) {
   return (
-    <div className="h-screen bg-[#070709] text-[#F5F5F7] flex flex-col overflow-hidden">
-      {/* Studio Top Bar */}
-      <header className="px-4 py-2.5 border-b border-white/[0.06] bg-[#070709] flex flex-wrap items-center justify-between gap-3 z-30">
-        <div className="flex items-center gap-3 min-w-0">
-          <BrandWordmark size="sm" showText={false} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold tracking-tight text-[#F5F5F7] truncate max-w-[200px] sm:max-w-xs">
-                {initialTitle}
-              </h1>
-              <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-[#141418] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9]">
-                {roomCode}
+    <PreJoinLobby
+      roomCode={roomCode}
+      title={initialTitle}
+      subject={initialSubject}
+      userName={userName}
+      userMateId={userMateId}
+      onJoin={handleJoinFromLobby}
+    />
+  );
+}
+
+return (
+  <div className="h-screen bg-[#070709] text-[#F5F5F7] flex flex-col overflow-hidden">
+    {/* Studio Top Bar */}
+    <header className="px-4 py-2.5 border-b border-white/[0.06] bg-[#070709] flex flex-wrap items-center justify-between gap-3 z-30">
+      <div className="flex items-center gap-3 min-w-0">
+        <BrandWordmark size="sm" showText={false} />
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h1 className="text-sm font-semibold tracking-tight text-[#F5F5F7] truncate max-w-[200px] sm:max-w-xs">
+              {initialTitle}
+            </h1>
+            <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-[#141418] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9]">
+              {roomCode}
+            </span>
+            {ecoBandwidthActive && (
+              <span
+                className="px-2 py-0.5 rounded bg-[#141418] border border-[#EF233C]/40 font-mono text-[10px] text-[#EF233C]"
+                title="5+ peers: camera throttled to 360p @ 15fps (~350 kbps) for smooth P2P"
+              >
+                360p ECO
               </span>
-              {ecoBandwidthActive && (
-                <span
-                  className="px-2 py-0.5 rounded bg-[#141418] border border-[#EF233C]/40 font-mono text-[10px] text-[#EF233C]"
-                  title="5+ peers: camera throttled to 360p @ 15fps (~350 kbps) for smooth P2P"
-                >
-                  360p ECO
-                </span>
-              )}
-            </div>
-            {initialSubject && (
-              <p className="font-mono text-[10px] uppercase tracking-wider text-[#EF233C] truncate">
-                {initialSubject}
-              </p>
             )}
           </div>
-        </div>
-
-        {/* Synced Pomodoro HUD Pill + Local Tiles Toggle */}
-        <div className="flex items-center gap-2">
-          {(allTilesHidden || hiddenSocketIds.size > 0 || screenHiddenLocally) && (
-            <button
-              type="button"
-              onClick={() => {
-                setAllTilesHidden(false);
-                setHiddenSocketIds(new Set());
-                setScreenHiddenLocally(false);
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#141418] border border-[#FACC15]/40 text-[11px] font-medium text-[#FACC15] hover:bg-[#1B1B21] transition-colors"
-              title="Restore minimized/hidden screens"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Restore View</span>
-            </button>
+          {initialSubject && (
+            <p className="font-mono text-[10px] uppercase tracking-wider text-[#EF233C] truncate">
+              {initialSubject}
+            </p>
           )}
-          <PomodoroTimer
-            pomodoro={pomodoro}
-            isStageActive={stageMode === "pomodoro"}
-            onCastStage={() =>
-              handleSetStage(stageMode === "pomodoro" ? "none" : "pomodoro")
-            }
-            onStart={() => getSocket().emit("pomodoro:start", { roomCode })}
-            onPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
-          />
         </div>
-      </header>
+      </div>
 
-      {/* Main Workspace */}
-      <div className="flex-1 min-h-0 flex gap-3 p-3 overflow-hidden relative">
-        {stageActive ? (
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row gap-3">
-            {/* Mobile Horizontal Participant Strip */}
-            {visibleParticipants.length > 0 && (
-              <div className="lg:hidden h-36 shrink-0">
-                <VideoGrid
-                  explicitParticipants={visibleParticipants}
-                  layout="strip"
-                  pauseVideoWhenIdle={pauseRemoteIdleVideo}
-                  speakerId={selectedSpeakerId}
-                  onToggleEnlarge={handleToggleEnlarge}
-                  onToggleHide={handleToggleHideParticipant}
-                />
-              </div>
-            )}
+      {/* Synced Pomodoro HUD Pill + Local Tiles Toggle */}
+      <div className="flex items-center gap-2">
+        {(allTilesHidden || hiddenSocketIds.size > 0 || screenHiddenLocally) && (
+          <button
+            type="button"
+            onClick={() => {
+              setAllTilesHidden(false);
+              setHiddenSocketIds(new Set());
+              setScreenHiddenLocally(false);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#141418] border border-[#FACC15]/40 text-[11px] font-medium text-[#FACC15] hover:bg-[#1B1B21] transition-colors"
+            title="Restore minimized/hidden screens"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Restore View</span>
+          </button>
+        )}
+        <PomodoroTimer
+          pomodoro={pomodoro}
+          isStageActive={stageMode === "pomodoro"}
+          onCastStage={() =>
+            handleSetStage(stageMode === "pomodoro" ? "none" : "pomodoro")
+          }
+          onStart={() => getSocket().emit("pomodoro:start", { roomCode })}
+          onPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
+        />
+      </div>
+    </header>
 
-            {/* Desktop Left Surrounding Participants */}
-            {leftParticipants.length > 0 && (
-              <div className="hidden lg:block w-52 xl:w-60 shrink-0 h-full">
-                <VideoGrid
-                  explicitParticipants={leftParticipants}
-                  layout="column"
-                  pauseVideoWhenIdle={pauseRemoteIdleVideo}
-                  speakerId={selectedSpeakerId}
-                  onToggleEnlarge={handleToggleEnlarge}
-                  onToggleHide={handleToggleHideParticipant}
-                />
-              </div>
-            )}
-
-            {/* Central Stage */}
-            <div className="flex-1 min-w-0 min-h-0">
-              {enlargedParticipant ? (
-                <div className="w-full h-full flex flex-col gap-2">
-                  <div className="px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.08] flex items-center justify-between text-[11px]">
-                    <span className="font-mono text-[#9E9EA9]">
-                      LOCAL FOCUS · ONLY VISIBLE TO YOU
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setEnlargedSocketId(null)}
-                      className="font-mono text-[#FACC15] hover:underline"
-                    >
-                      Exit Enlarge (Esc)
-                    </button>
-                  </div>
-                  <div className="flex-1 min-h-0">
-                    <VideoTile
-                      {...enlargedParticipant}
-                      enlarged
-                      speakerId={selectedSpeakerId}
-                      onToggleEnlarge={handleToggleEnlarge}
-                    />
-                  </div>
-                </div>
-              ) : stageMode === "pomodoro" || stageMode === "generic-timer" ? (
-                <StageTimerCast
-                  mode={stageMode}
-                  pomodoro={pomodoro}
-                  genericTimer={genericTimer}
-                  goals={studyGoals}
-                  onPomodoroStart={() => getSocket().emit("pomodoro:start", { roomCode })}
-                  onPomodoroPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
-                  onPomodoroReset={(phase) =>
-                    getSocket().emit("pomodoro:reset", { roomCode, phase })
-                  }
-                  onPomodoroConfigure={(cfg) =>
-                    getSocket().emit("pomodoro:configure", { roomCode, ...cfg })
-                  }
-                  onAddGoal={(text) => getSocket().emit("goals:add", { roomCode, text })}
-                  onToggleGoal={(goalId) =>
-                    getSocket().emit("goals:toggle", { roomCode, goalId })
-                  }
-                  onDeleteGoal={(goalId) =>
-                    getSocket().emit("goals:delete", { roomCode, goalId })
-                  }
-                  onGenericConfigure={(mode, durationMs) =>
-                    getSocket().emit("generic-timer:configure", {
-                      roomCode,
-                      mode,
-                      durationMs,
-                    })
-                  }
-                  onGenericStart={() => getSocket().emit("generic-timer:start", { roomCode })}
-                  onGenericPause={() => getSocket().emit("generic-timer:pause", { roomCode })}
-                  onGenericReset={() => getSocket().emit("generic-timer:reset", { roomCode })}
-                  onExitStage={() => handleSetStage("none")}
-                />
-              ) : stageMode === "whiteboard" ? (
-                <CollaborativeWhiteboard
-                  roomCode={roomCode}
-                  roomTitle={initialTitle}
-                  pages={wbPages}
-                  strokes={wbStrokes}
-                  background={wbBg}
-                  selfMateId={userMateId}
-                  onEmitStroke={(stroke) => {
-                    setWbStrokes((prev) => [...prev, stroke]);
-                    getSocket().emit("whiteboard:stroke", { roomCode, stroke });
-                  }}
-                  onUpdateStroke={(stroke) => {
-                    setWbStrokes((prev) => {
-                      const exists = prev.some((s) => s.id === stroke.id);
-                      return exists
-                        ? prev.map((s) => (s.id === stroke.id ? stroke : s))
-                        : [...prev, stroke];
-                    });
-                    getSocket().emit("whiteboard:stroke-update", { roomCode, stroke });
-                  }}
-                  onDeleteStroke={(strokeId) => {
-                    setWbStrokes((prev) => prev.filter((s) => s.id !== strokeId));
-                    getSocket().emit("whiteboard:stroke-delete", { roomCode, strokeId });
-                  }}
-                  onUndo={(pageId) =>
-                    getSocket().emit("whiteboard:undo", { roomCode, pageId })
-                  }
-                  onRedo={(pageId) =>
-                    getSocket().emit("whiteboard:redo", { roomCode, pageId })
-                  }
-                  onClearPage={(pageId) =>
-                    getSocket().emit("whiteboard:clear", { roomCode, pageId })
-                  }
-                  onAddPage={() =>
-                    getSocket().emit("whiteboard:page-add", { roomCode })
-                  }
-                  onDeletePage={(pageId) =>
-                    getSocket().emit("whiteboard:page-delete", { roomCode, pageId })
-                  }
-                  onChangeBg={(background) => {
-                    setWbBg(background);
-                    getSocket().emit("whiteboard:bg", { roomCode, background });
-                  }}
-                  onAskAiWithBoard={(base64Png) => {
-                    setPendingBoardSnapshot(base64Png);
-                    setAiOpen(true);
-                  }}
-                  onClose={() => handleSetStage("none")}
-                />
-              ) : screenSharing && !screenHiddenLocally ? (
-                <ScreenStageViewer
-                  stream={localScreenStream}
-                  sharerName={`${userName} (You)`}
-                  isFullLocal={allTilesHidden}
-                  onToggleFullLocal={() => setAllTilesHidden((v) => !v)}
-                  onHideLocal={() => setScreenHiddenLocally(true)}
-                />
-              ) : remoteSharer && !screenHiddenLocally ? (
-                <ScreenStageViewer
-                  stream={remoteStreams[remoteSharer.socketId] ?? null}
-                  sharerName={remoteSharer.name}
-                  isFullLocal={allTilesHidden}
-                  onToggleFullLocal={() => setAllTilesHidden((v) => !v)}
-                  onHideLocal={() => setScreenHiddenLocally(true)}
-                />
-              ) : null}
-            </div>
-
-            {/* Desktop Right Surrounding Participants */}
-            {rightParticipants.length > 0 && (
-              <div className="hidden lg:block w-52 xl:w-60 shrink-0 h-full">
-                <VideoGrid
-                  explicitParticipants={rightParticipants}
-                  layout="column"
-                  pauseVideoWhenIdle={pauseRemoteIdleVideo}
-                  speakerId={selectedSpeakerId}
-                  onToggleEnlarge={handleToggleEnlarge}
-                  onToggleHide={handleToggleHideParticipant}
-                />
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="flex-1 min-w-0 min-h-0">
-            {visibleParticipants.length > 0 ? (
+    {/* Main Workspace */}
+    <div className="flex-1 min-h-0 flex gap-3 p-3 overflow-hidden relative">
+      {stageActive ? (
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row gap-3">
+          {/* Mobile Horizontal Participant Strip */}
+          {visibleParticipants.length > 0 && (
+            <div className="lg:hidden h-36 shrink-0">
               <VideoGrid
                 explicitParticipants={visibleParticipants}
-                layout="grid"
+                layout="strip"
+                pauseVideoWhenIdle={pauseRemoteIdleVideo}
                 speakerId={selectedSpeakerId}
                 onToggleEnlarge={handleToggleEnlarge}
                 onToggleHide={handleToggleHideParticipant}
               />
-            ) : (
-              <div className="w-full h-full rounded-xl bg-[#0E0E11] border border-white/[0.08] flex flex-col items-center justify-center p-6 text-center gap-3">
-                <p className="text-sm font-medium text-[#F5F5F7]">
-                  Participant video screens are minimized locally
-                </p>
-                <p className="text-xs text-[#9E9EA9]">
-                  Audio remains active. Only your view is affected.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAllTilesHidden(false);
-                    setHiddenSocketIds(new Set());
+            </div>
+          )}
+
+          {/* Desktop Left Surrounding Participants (Drop Zone) */}
+          {(leftParticipants.length > 0 || draggingSocketId) && (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-fiery text-xs font-semibold text-white"
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const id = e.dataTransfer.getData("text/plain");
+                    handleDropToSide("left", id);
+                  }}
+                  className={`hidden lg:block w-52 xl:w-60 shrink-0 h-full rounded-xl transition-colors ${draggingSocketId
+                    ? "border-2 border-dashed border-[#FACC15]/50 bg-[#141418]/40 p-1"
+                    : ""
+                    }`}
                 >
-                  <Eye className="w-4 h-4" />
-                  Show Video Screens
-                </button>
+                  {leftParticipants.length > 0 ? (
+                    <VideoGrid
+                      explicitParticipants={leftParticipants}
+                      layout="column"
+                      pauseVideoWhenIdle={pauseRemoteIdleVideo}
+                      speakerId={selectedSpeakerId}
+                      draggableTiles
+                      onTileDragStart={setDraggingSocketId}
+                      onTileDragEnd={() => setDraggingSocketId(null)}
+                      onToggleEnlarge={handleToggleEnlarge}
+                      onToggleHide={handleToggleHideParticipant}
+                    />
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-center px-3 font-mono text-[10px] uppercase tracking-wider text-[#FACC15]">
+                      Drop Left
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Central Stage */}
+              <div className="flex-1 min-w-0 min-h-0">
+                {enlargedParticipant ? (
+                  <div className="w-full h-full flex flex-col gap-2">
+                    <div className="px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.08] flex items-center justify-between text-[11px]">
+                      <span className="font-mono text-[#9E9EA9]">
+                        LOCAL FOCUS · ONLY VISIBLE TO YOU
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEnlargedSocketId(null)}
+                        className="font-mono text-[#FACC15] hover:underline"
+                      >
+                        Exit Enlarge (Esc)
+                      </button>
+                    </div>
+                    <div className="flex-1 min-h-0">
+                      <VideoTile
+                        {...enlargedParticipant}
+                        enlarged
+                        speakerId={selectedSpeakerId}
+                        onToggleEnlarge={handleToggleEnlarge}
+                      />
+                    </div>
+                  </div>
+                ) : stageMode === "pomodoro" || stageMode === "generic-timer" ? (
+                  <StageTimerCast
+                    mode={stageMode}
+                    pomodoro={pomodoro}
+                    genericTimer={genericTimer}
+                    goals={studyGoals}
+                    selfName={userName}
+                    selfMateId={userMateId}
+                    peers={peers.map((p) => ({ name: p.name, mateId: p.mateId }))}
+                    onPomodoroStart={() => getSocket().emit("pomodoro:start", { roomCode })}
+                    onPomodoroPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
+                    onPomodoroReset={(phase) =>
+                      getSocket().emit("pomodoro:reset", { roomCode, phase })
+                    }
+                    onPomodoroConfigure={(cfg) =>
+                      getSocket().emit("pomodoro:configure", { roomCode, ...cfg })
+                    }
+                    onAddGoal={(text) => getSocket().emit("goals:add", { roomCode, text })}
+                    onToggleGoal={(goalId) =>
+                      getSocket().emit("goals:toggle", { roomCode, goalId })
+                    }
+                    onDeleteGoal={(goalId) =>
+                      getSocket().emit("goals:delete", { roomCode, goalId })
+                    }
+                    onGenericConfigure={(mode, durationMs) =>
+                      getSocket().emit("generic-timer:configure", {
+                        roomCode,
+                        mode,
+                        durationMs,
+                      })
+                    }
+                    onGenericStart={() => getSocket().emit("generic-timer:start", { roomCode })}
+                    onGenericPause={() => getSocket().emit("generic-timer:pause", { roomCode })}
+                    onGenericReset={() => getSocket().emit("generic-timer:reset", { roomCode })}
+                    onExitStage={() => handleSetStage("none")}
+                  />
+                ) : stageMode === "whiteboard" ? (
+                  <CollaborativeWhiteboard
+                    roomCode={roomCode}
+                    roomTitle={initialTitle}
+                    pages={wbPages}
+                    strokes={wbStrokes}
+                    background={wbBg}
+                    selfMateId={userMateId}
+                    onEmitStroke={(stroke) => {
+                      setWbStrokes((prev) => [...prev, stroke]);
+                      getSocket().emit("whiteboard:stroke", { roomCode, stroke });
+                    }}
+                    onUpdateStroke={(stroke) => {
+                      setWbStrokes((prev) => {
+                        const exists = prev.some((s) => s.id === stroke.id);
+                        return exists
+                          ? prev.map((s) => (s.id === stroke.id ? stroke : s))
+                          : [...prev, stroke];
+                      });
+                      getSocket().emit("whiteboard:stroke-update", { roomCode, stroke });
+                    }}
+                    onDeleteStroke={(strokeId) => {
+                      setWbStrokes((prev) => prev.filter((s) => s.id !== strokeId));
+                      getSocket().emit("whiteboard:stroke-delete", { roomCode, strokeId });
+                    }}
+                    onUndo={(pageId) =>
+                      getSocket().emit("whiteboard:undo", { roomCode, pageId })
+                    }
+                    onRedo={(pageId) =>
+                      getSocket().emit("whiteboard:redo", { roomCode, pageId })
+                    }
+                    onClearPage={(pageId) =>
+                      getSocket().emit("whiteboard:clear", { roomCode, pageId })
+                    }
+                    onAddPage={() =>
+                      getSocket().emit("whiteboard:page-add", { roomCode })
+                    }
+                    onDeletePage={(pageId) =>
+                      getSocket().emit("whiteboard:page-delete", { roomCode, pageId })
+                    }
+                    onChangeBg={(background) => {
+                      setWbBg(background);
+                      getSocket().emit("whiteboard:bg", { roomCode, background });
+                    }}
+                    onAskAiWithBoard={(base64Png) => {
+                      setPendingBoardSnapshot(base64Png);
+                      setAiOpen(true);
+                    }}
+                    onClose={() => handleSetStage("none")}
+                  />
+                ) : screenSharing && !screenHiddenLocally ? (
+                  <ScreenStageViewer
+                    stream={localScreenStream}
+                    sharerName={`${userName} (You)`}
+                    isFullLocal={allTilesHidden}
+                    onToggleFullLocal={() => setAllTilesHidden((v) => !v)}
+                    onHideLocal={() => setScreenHiddenLocally(true)}
+                  />
+                ) : remoteSharer && !screenHiddenLocally ? (
+                  <ScreenStageViewer
+                    stream={remoteStreams[remoteSharer.socketId] ?? null}
+                    sharerName={remoteSharer.name}
+                    isFullLocal={allTilesHidden}
+                    onToggleFullLocal={() => setAllTilesHidden((v) => !v)}
+                    onHideLocal={() => setScreenHiddenLocally(true)}
+                  />
+                ) : null}
               </div>
-            )}
-          </div>
+
+              {/* Desktop Right Surrounding Participants (Drop Zone) */}
+              {(rightParticipants.length > 0 || draggingSocketId) && (
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const id = e.dataTransfer.getData("text/plain");
+                        handleDropToSide("right", id);
+                      }}
+                      className={`hidden lg:block w-52 xl:w-60 shrink-0 h-full rounded-xl transition-colors ${draggingSocketId
+                        ? "border-2 border-dashed border-[#FACC15]/50 bg-[#141418]/40 p-1"
+                        : ""
+                        }`}
+                    >
+                      {rightParticipants.length > 0 ? (
+                        <VideoGrid
+                          explicitParticipants={rightParticipants}
+                          layout="column"
+                          pauseVideoWhenIdle={pauseRemoteIdleVideo}
+                          speakerId={selectedSpeakerId}
+                          draggableTiles
+                          onTileDragStart={setDraggingSocketId}
+                          onTileDragEnd={() => setDraggingSocketId(null)}
+                          onToggleEnlarge={handleToggleEnlarge}
+                          onToggleHide={handleToggleHideParticipant}
+                        />
+                      ) : (
+                        <div className="h-full flex items-center justify-center text-center px-3 font-mono text-[10px] uppercase tracking-wider text-[#FACC15]">
+                          Drop Right
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+              <div className="flex-1 min-w-0 min-h-0">
+                {visibleParticipants.length > 0 ? (
+                  <VideoGrid
+                    explicitParticipants={visibleParticipants}
+                    layout="grid"
+                    speakerId={selectedSpeakerId}
+                    draggableTiles
+                    onTileDragStart={setDraggingSocketId}
+                    onTileDragEnd={() => setDraggingSocketId(null)}
+                    onTileDrop={handleSwapTilesInGrid}
+                    onToggleEnlarge={handleToggleEnlarge}
+                    onToggleHide={handleToggleHideParticipant}
+                  />
+                ) : (
+                  <div className="w-full h-full rounded-xl bg-[#0E0E11] border border-white/[0.08] flex flex-col items-center justify-center p-6 text-center gap-3">
+                    <p className="text-sm font-medium text-[#F5F5F7]">
+                      Participant video screens are minimized locally
+                    </p>
+                    <p className="text-xs text-[#9E9EA9]">
+                      Audio remains active. Only your view is affected.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllTilesHidden(false);
+                        setHiddenSocketIds(new Set());
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-fiery text-xs font-semibold text-white"
+                    >
+                      <Eye className="w-4 h-4" />
+                      Show Video Screens
+                    </button>
+                  </div>
+                )}
+              </div>
         )}
 
-        {/* Collapsible Side Drawers */}
-        {participantsOpen && (
-          <ParticipantsPanel
-            participants={allParticipants}
-            enlargedSocketId={enlargedSocketId}
-            hiddenSocketIds={hiddenSocketIds}
-            allTilesHidden={allTilesHidden}
-            onToggleEnlarge={handleToggleEnlarge}
-            onToggleHideParticipant={handleToggleHideParticipant}
-            onToggleHideAllTiles={() => setAllTilesHidden((v) => !v)}
-            onOpenInvite={() => setInviteOpen(true)}
-            onClose={() => setParticipantsOpen(false)}
-          />
-        )}
+              {/* Collapsible Side Drawers */}
+              {participantsOpen && (
+                <ParticipantsPanel
+                  participants={allParticipants}
+                  enlargedSocketId={enlargedSocketId}
+                  hiddenSocketIds={hiddenSocketIds}
+                  allTilesHidden={allTilesHidden}
+                  onToggleEnlarge={handleToggleEnlarge}
+                  onToggleHideParticipant={handleToggleHideParticipant}
+                  onToggleHideAllTiles={() => setAllTilesHidden((v) => !v)}
+                  onOpenInvite={() => setInviteOpen(true)}
+                  onClose={() => setParticipantsOpen(false)}
+                />
+              )}
 
-        {chatOpen && (
-          <ChatPanel
-            messages={chatMessages}
-            selfMateId={userMateId}
-            onSendMessage={(message) =>
-              getSocket().emit("chat:send", { roomCode, message })
-            }
-            onClose={() => setChatOpen(false)}
-          />
-        )}
+              {chatOpen && (
+                <ChatPanel
+                  messages={chatMessages}
+                  selfMateId={userMateId}
+                  onSendMessage={(message) =>
+                    getSocket().emit("chat:send", { roomCode, message })
+                  }
+                  onClose={() => setChatOpen(false)}
+                />
+              )}
 
-        {aiOpen && (
-          <MeetMasterDrawer
-            roomCode={roomCode}
-            roomTitle={initialTitle}
-            roomSubject={initialSubject}
-            studyGoals={studyGoals}
-            recentChat={chatMessages}
-            pendingBoardSnapshot={pendingBoardSnapshot}
-            onClearBoardSnapshot={() => setPendingBoardSnapshot(null)}
-            onShareToChat={(markdown) => {
-              getSocket().emit("chat:send", {
-                roomCode,
-                message: markdown,
-                isAiShare: true,
-              });
-              addToast({ type: "success", title: "Shared AI response to Room Chat" });
-            }}
-            onClose={() => setAiOpen(false)}
-          />
-        )}
-      </div>
+              {aiOpen && (
+                <MeetMasterDrawer
+                  roomCode={roomCode}
+                  roomTitle={initialTitle}
+                  roomSubject={initialSubject}
+                  studyGoals={studyGoals}
+                  recentChat={chatMessages}
+                  pendingBoardSnapshot={pendingBoardSnapshot}
+                  onClearBoardSnapshot={() => setPendingBoardSnapshot(null)}
+                  onShareToChat={(markdown) => {
+                    getSocket().emit("chat:send", {
+                      roomCode,
+                      message: markdown,
+                      isAiShare: true,
+                    });
+                    addToast({ type: "success", title: "Shared AI response to Room Chat" });
+                  }}
+                  onClose={() => setAiOpen(false)}
+                />
+              )}
+            </div>
 
       {/* Invite Modal */}
-      {inviteOpen && (
-        <InviteByIdModal
-          roomCode={roomCode}
-          onClose={() => setInviteOpen(false)}
-        />
-      )}
+          {inviteOpen && (
+            <InviteByIdModal
+              roomCode={roomCode}
+              onClose={() => setInviteOpen(false)}
+            />
+          )}
 
-      {/* Floating Bottom Control Dock */}
-      <ControlsDock
-        micOn={micOn}
-        camOn={camOn}
-        screenSharing={screenSharing}
-        handRaised={handRaised}
-        stageMode={stageMode}
-        chatOpen={chatOpen}
-        participantsOpen={participantsOpen}
-        aiOpen={aiOpen}
-        pomodoroOpen={stageMode === "pomodoro"}
-        genericTimerOpen={stageMode === "generic-timer"}
-        peerCount={1 + peers.length}
-        microphones={microphones}
-        speakers={speakers}
-        cameras={cameras}
-        selectedMicId={selectedMicId}
-        selectedCamId={selectedCamId}
-        selectedSpeakerId={selectedSpeakerId}
-        sinkSupported={sinkSupported}
-        devicesRefreshing={devicesRefreshing}
-        micLevel={micLevel}
-        onSelectMic={(id) => void handleSwitchMic(id)}
-        onSelectCam={(id) => void handleSwitchCam(id)}
-        onSelectSpeaker={handleSwitchSpeaker}
-        onRefreshDevices={() => void refreshDevices()}
-        onTestSpeaker={() => void playSpeakerTestChime(selectedSpeakerId || undefined)}
-        onToggleMic={handleToggleMic}
-        onToggleCam={handleToggleCam}
-        onToggleScreen={handleToggleScreen}
-        onToggleHand={handleToggleHand}
-        onTogglePomodoro={() =>
-          handleSetStage(stageMode === "pomodoro" ? "none" : "pomodoro")
-        }
-        onToggleGenericTimer={() =>
-          handleSetStage(stageMode === "generic-timer" ? "none" : "generic-timer")
-        }
-        onSetStage={handleSetStage}
-        onToggleAi={() => setAiOpen((v) => !v)}
-        onToggleChat={() => setChatOpen((v) => !v)}
-        onToggleParticipants={() => setParticipantsOpen((v) => !v)}
-        onOpenInvite={() => setInviteOpen(true)}
-        onLeave={handleLeave}
-      />
-    </div>
-  );
+          {/* Floating Bottom Control Dock */}
+          <ControlsDock
+            micOn={micOn}
+            camOn={camOn}
+            screenSharing={screenSharing}
+            handRaised={handRaised}
+            stageMode={stageMode}
+            chatOpen={chatOpen}
+            participantsOpen={participantsOpen}
+            aiOpen={aiOpen}
+            pomodoroOpen={stageMode === "pomodoro"}
+            genericTimerOpen={stageMode === "generic-timer"}
+            peerCount={1 + peers.length}
+            microphones={microphones}
+            speakers={speakers}
+            cameras={cameras}
+            selectedMicId={selectedMicId}
+            selectedCamId={selectedCamId}
+            selectedSpeakerId={selectedSpeakerId}
+            sinkSupported={sinkSupported}
+            devicesRefreshing={devicesRefreshing}
+            micLevel={micLevel}
+            onSelectMic={(id) => void handleSwitchMic(id)}
+            onSelectCam={(id) => void handleSwitchCam(id)}
+            onSelectSpeaker={handleSwitchSpeaker}
+            onRefreshDevices={() => void refreshDevices()}
+            onTestSpeaker={() => void playSpeakerTestChime(selectedSpeakerId || undefined)}
+            onToggleMic={() => void handleToggleMic()}
+            onToggleCam={() => void handleToggleCam()}
+            onToggleScreen={handleToggleScreen}
+            onToggleHand={handleToggleHand}
+            onTogglePomodoro={() =>
+              handleSetStage(stageMode === "pomodoro" ? "none" : "pomodoro")
+            }
+            onToggleGenericTimer={() =>
+              handleSetStage(stageMode === "generic-timer" ? "none" : "generic-timer")
+            }
+            onSetStage={handleSetStage}
+            onToggleAi={() => setAiOpen((v) => !v)}
+            onToggleChat={() => setChatOpen((v) => !v)}
+            onToggleParticipants={() => setParticipantsOpen((v) => !v)}
+            onOpenInvite={() => setInviteOpen(true)}
+            onLeave={handleLeave}
+          />
+        </div>
+      );
 }

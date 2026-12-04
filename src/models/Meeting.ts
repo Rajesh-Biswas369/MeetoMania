@@ -12,6 +12,7 @@ export interface IStudyGoal {
   text: string;
   completed: boolean;
   createdBy: string;
+  createdByMateId?: string;
 }
 
 export interface IChatMessage {
@@ -63,6 +64,7 @@ const StudyGoalSchema = new Schema<IStudyGoal>(
     text: { type: String, required: true },
     completed: { type: Boolean, default: false },
     createdBy: { type: String, required: true },
+    createdByMateId: { type: String, default: "" },
   },
   { _id: false }
 );

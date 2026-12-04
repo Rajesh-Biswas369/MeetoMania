@@ -38,6 +38,7 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
                   text: g.text,
                   completed: Boolean(g.completed),
                   createdBy: g.createdBy,
+                  createdByMateId: g.createdByMateId || "",
                 }));
               }
               if (Array.isArray(meeting.whiteboardData) && meeting.whiteboardData.length > 0) {

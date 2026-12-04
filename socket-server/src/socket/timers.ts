@@ -275,6 +275,7 @@ export function registerTimerHandlers(io: Server, socket: Socket): void {
       text,
       completed: false,
       createdBy: peer?.name || "Scholar",
+      createdByMateId: peer?.mateId || "",
     });
     io.to(`room:${room.roomCode}`).emit("goals:updated", room.studyGoals);
     void persistStudyGoals(room);
