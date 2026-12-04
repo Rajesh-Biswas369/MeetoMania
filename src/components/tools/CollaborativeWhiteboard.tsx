@@ -438,6 +438,8 @@ function WhiteboardPageCanvas({
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
   const [editing, setEditing] = useState<EditingAnnotationState | null>(null);
+  const editingRef = useRef<EditingAnnotationState | null>(null);
+  const hadUnderlyingStrokeRef = useRef(false);
   const [displayScale, setDisplayScale] = useState(1);
   const isDrawingRef = useRef(false);
   const draftStrokeRef = useRef<WhiteboardStroke | null>(null);
@@ -474,15 +476,25 @@ function WhiteboardPageCanvas({
     return () => ro.disconnect();
   }, []);
 
-  // Cancel active editor if its underlying stroke was deleted/cleared remotely
+  const setEditingState = useCallback((next: EditingAnnotationState | null) => {
+    editingRef.current = next;
+    hadUnderlyingStrokeRef.current = false;
+    setEditing(next);
+  }, []);
+
+  // Cancel active editor only if an already-persisted underlying stroke was deleted/cleared remotely
   useEffect(() => {
-    if (editing && !editing.isNew) {
-      const stillExists = pageStrokes.some((s) => s.id === editing.stroke.id);
-      if (!stillExists) {
-        setEditing(null);
-      }
+    if (!editing || editing.isNew) {
+      hadUnderlyingStrokeRef.current = false;
+      return;
     }
-  }, [pageStrokes, editing]);
+    const stillExists = pageStrokes.some((s) => s.id === editing.stroke.id);
+    if (stillExists) {
+      hadUnderlyingStrokeRef.current = true;
+    } else if (hadUnderlyingStrokeRef.current) {
+      setEditingState(null);
+    }
+  }, [pageStrokes, editing, setEditingState]);
 
   // Immediately cancel active drawing or text editing if host revokes permission
   useEffect(() => {
@@ -501,8 +513,8 @@ function WhiteboardPageCanvas({
     isDrawingRef.current = false;
     draftStrokeRef.current = null;
     setDraftStroke(null);
-    setEditing(null);
-  }, [canWrite]);
+    setEditingState(null);
+  }, [canWrite, setEditingState]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -582,7 +594,7 @@ function WhiteboardPageCanvas({
         if (!current.isNew) {
           onDeleteStroke(current.stroke.id);
         }
-        setEditing(null);
+        setEditingState(null);
         return;
       }
       const finalized: WhiteboardStroke = {
@@ -594,9 +606,9 @@ function WhiteboardPageCanvas({
       } else {
         onUpdateStroke(finalized);
       }
-      setEditing(null);
+      setEditingState(null);
     },
-    [onDeleteStroke, onEmitStroke, onUpdateStroke]
+    [onDeleteStroke, onEmitStroke, onUpdateStroke, setEditingState]
   );
 
   const scheduleLiveUpdate = (nextState: EditingAnnotationState) => {
@@ -611,23 +623,23 @@ function WhiteboardPageCanvas({
     updater: (prev: WhiteboardStroke) => WhiteboardStroke,
     syncImmediately = false
   ) => {
-    if (!canWrite) return;
-    setEditing((prev) => {
-      if (!prev) return null;
-      const nextStroke = updater(prev.stroke);
-      let isNew = prev.isNew;
-      if (isNew && nextStroke.text?.trim()) {
-        onEmitStroke(nextStroke);
-        isNew = false;
-      } else if (!isNew) {
-        if (syncImmediately) {
-          onUpdateStroke(nextStroke);
-        } else {
-          scheduleLiveUpdate({ stroke: nextStroke, isNew: false });
-        }
+    const prev = editingRef.current;
+    if (!canWrite || !prev) return;
+    const nextStroke = updater(prev.stroke);
+    let nextIsNew = prev.isNew;
+    if (nextIsNew && nextStroke.text?.trim()) {
+      nextIsNew = false;
+      onEmitStroke(nextStroke);
+    } else if (!nextIsNew) {
+      if (syncImmediately) {
+        onUpdateStroke(nextStroke);
+      } else {
+        scheduleLiveUpdate({ stroke: nextStroke, isNew: false });
       }
-      return { stroke: nextStroke, isNew };
-    });
+    }
+    const nextState: EditingAnnotationState = { stroke: nextStroke, isNew: nextIsNew };
+    editingRef.current = nextState;
+    setEditing(nextState);
   };
 
   const updateTextStyle = (
@@ -647,10 +659,10 @@ function WhiteboardPageCanvas({
   };
 
   const openExistingText = (stroke: WhiteboardStroke) => {
-    if (editing && editing.stroke.id !== stroke.id) {
-      commitEditing(editing);
+    if (editingRef.current && editingRef.current.stroke.id !== stroke.id) {
+      commitEditing(editingRef.current);
     }
-    setEditing({
+    setEditingState({
       stroke: {
         ...stroke,
         textStyle: getNormalizedTextStyle(stroke),
@@ -664,8 +676,8 @@ function WhiteboardPageCanvas({
     if (!canWrite) return;
     const pt = toLogicalPoint(e);
 
-    if (editing) {
-      commitEditing(editing);
+    if (editingRef.current) {
+      commitEditing(editingRef.current);
       if (tool !== "text") return;
     }
 
@@ -687,7 +699,7 @@ function WhiteboardPageCanvas({
       const spawnX = Math.max(12, Math.min(LOGICAL_W - boxWidth - 12, pt.x));
       const spawnY = Math.max(12, Math.min(LOGICAL_H - 64, pt.y - 12));
 
-      setEditing({
+      setEditingState({
         isNew: true,
         stroke: {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -896,12 +908,10 @@ function WhiteboardPageCanvas({
     const handleWindowUp = () => {
       if (!dragModeRef.current) return;
       dragModeRef.current = null;
-      setEditing((prev) => {
-        if (prev && !prev.isNew) {
-          onUpdateStroke(prev.stroke);
-        }
-        return prev;
-      });
+      const prev = editingRef.current;
+      if (prev && !prev.isNew) {
+        onUpdateStroke(prev.stroke);
+      }
     };
 
     window.addEventListener("pointermove", handleWindowMove);
@@ -945,7 +955,7 @@ function WhiteboardPageCanvas({
             <button
               type="button"
               onClick={() => {
-                setEditing(null);
+                setEditingState(null);
                 onClearPage(page.id);
               }}
               className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9] hover:text-[#F5F5F7] transition-colors"
@@ -1136,7 +1146,7 @@ function WhiteboardPageCanvas({
                 onClick={() => {
                   const id = editing.stroke.id;
                   const wasNew = editing.isNew;
-                  setEditing(null);
+                  setEditingState(null);
                   if (!wasNew) onDeleteStroke(id);
                 }}
                 className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#EF233C] hover:bg-[#1B1B21]"
