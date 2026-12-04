@@ -16,10 +16,7 @@ import { ParticipantsPanel } from "@/components/meeting/ParticipantsPanel";
 import { PomodoroTimer } from "@/components/tools/PomodoroTimer";
 import { StageTimerCast } from "@/components/tools/StageTimerCast";
 import { CollaborativeWhiteboard } from "@/components/tools/CollaborativeWhiteboard";
-import { TableTennisGame } from "@/components/games/TableTennisGame";
-import { BadmintonGame } from "@/components/games/BadmintonGame";
 import { MeetMasterDrawer } from "@/components/ai/MeetMasterDrawer";
-import { createInitialBadminton, createInitialTableTennis } from "@/lib/gameDefaults";
 import {
   acquireAudioTrackWithFallback,
   acquireVideoTrackWithFallback,
@@ -33,7 +30,6 @@ import {
   useMicLevel,
 } from "@/hooks/useMediaDevices";
 import type {
-  BadmintonState,
   ChatMessagePayload,
   GenericTimerState,
   PomodoroPhase,
@@ -41,7 +37,6 @@ import type {
   RoomPeer,
   StageMode,
   StudyGoalItem,
-  TableTennisState,
   WhiteboardBackground,
   WhiteboardPage,
   WhiteboardStroke,
@@ -155,7 +150,6 @@ export function MeetingRoomClient({
   const { addToast } = useToast();
 
   const [joined, setJoined] = useState(false);
-  const [selfSocketId, setSelfSocketId] = useState("");
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [handRaised, setHandRaised] = useState(false);
@@ -214,7 +208,6 @@ export function MeetingRoomClient({
     endTimestamp: null,
     remainingMs: 25 * 60 * 1000,
     completedCycles: 0,
-    gamesLockedInFocus: false,
   });
 
   const [genericTimer, setGenericTimer] = useState<GenericTimerState>({
@@ -233,10 +226,6 @@ export function MeetingRoomClient({
   ]);
   const [wbStrokes, setWbStrokes] = useState<WhiteboardStroke[]>([]);
   const [wbBg, setWbBg] = useState<WhiteboardBackground>("chalkboard");
-  const [tableTennis, setTableTennis] = useState<TableTennisState>(
-    createInitialTableTennis
-  );
-  const [badminton, setBadminton] = useState<BadmintonState>(createInitialBadminton);
 
   const userName = session?.user?.name || "Student";
   const userMateId = session?.user?.mateId || "MEET00";
@@ -353,7 +342,6 @@ export function MeetingRoomClient({
     };
 
     const onRoomJoined = (data: {
-      selfSocketId: string;
       peers: RoomPeer[];
       stageMode: StageMode;
       pomodoro: PomodoroState;
@@ -363,10 +351,7 @@ export function MeetingRoomClient({
       whiteboardPages?: WhiteboardPage[];
       whiteboardStrokes: WhiteboardStroke[];
       whiteboardBg: WhiteboardBackground;
-      tableTennis: TableTennisState;
-      badminton: BadmintonState;
     }) => {
-      setSelfSocketId(data.selfSocketId);
       setPeers(data.peers);
       setStageMode(data.stageMode);
       setPomodoro(data.pomodoro);
@@ -386,8 +371,6 @@ export function MeetingRoomClient({
       );
       setWbStrokes(data.whiteboardStrokes ?? []);
       setWbBg(data.whiteboardBg ?? "chalkboard");
-      setTableTennis(data.tableTennis);
-      setBadminton(data.badminton);
     };
 
     const onPeerJoined = async ({ peer }: { peer: RoomPeer }) => {
@@ -551,12 +534,6 @@ export function MeetingRoomClient({
       setWbBg(data.background);
     };
 
-    const onTTState = (state: TableTennisState) => setTableTennis(state);
-    const onBDState = (state: BadmintonState) => setBadminton(state);
-    const onGameLocked = (data: { reason: string }) => {
-      addToast({ type: "error", title: "Game Locked", description: data.reason });
-    };
-
     socket.on("connect", onConnect);
     socket.on("room:joined", onRoomJoined);
     socket.on("room:peer-joined", onPeerJoined);
@@ -577,9 +554,6 @@ export function MeetingRoomClient({
     socket.on("whiteboard:stroke-delete", onWbStrokeDelete);
     socket.on("whiteboard:hydrate", onWbHydrate);
     socket.on("whiteboard:bg", onWbBg);
-    socket.on("game:tt-state", onTTState);
-    socket.on("game:bd-state", onBDState);
-    socket.on("game:locked", onGameLocked);
 
     return () => {
       socket.emit("room:leave", { roomCode });
@@ -603,9 +577,6 @@ export function MeetingRoomClient({
       socket.off("whiteboard:stroke-delete", onWbStrokeDelete);
       socket.off("whiteboard:hydrate", onWbHydrate);
       socket.off("whiteboard:bg", onWbBg);
-      socket.off("game:tt-state", onTTState);
-      socket.off("game:bd-state", onBDState);
-      socket.off("game:locked", onGameLocked);
       stopAllMedia();
     };
   }, [
@@ -861,23 +832,10 @@ export function MeetingRoomClient({
 
   const handleSetStage = useCallback(
     (mode: StageMode) => {
-      if (
-        (mode === "table-tennis" || mode === "badminton") &&
-        pomodoro.gamesLockedInFocus &&
-        pomodoro.phase === "work" &&
-        pomodoro.isRunning
-      ) {
-        addToast({
-          type: "error",
-          title: "Games locked during Focus Mode",
-          description: "Wait for Break Mode or unlock games in Pomodoro settings.",
-        });
-        return;
-      }
       setStageMode(mode);
       getSocket().emit("stage:set", { roomCode, stageMode: mode });
     },
-    [pomodoro.gamesLockedInFocus, pomodoro.phase, pomodoro.isRunning, roomCode, addToast]
+    [roomCode]
   );
 
   // Keyboard shortcuts (M, V, S, W, A, C, P, T)
@@ -886,7 +844,6 @@ export function MeetingRoomClient({
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (stageMode === "badminton" || stageMode === "table-tennis") return;
 
       const k = e.key.toLowerCase();
       if (k === "m") handleToggleMic();
@@ -1215,7 +1172,6 @@ export function MeetingRoomClient({
                   onGenericStart={() => getSocket().emit("generic-timer:start", { roomCode })}
                   onGenericPause={() => getSocket().emit("generic-timer:pause", { roomCode })}
                   onGenericReset={() => getSocket().emit("generic-timer:reset", { roomCode })}
-                  onLaunchGame={(game) => handleSetStage(game)}
                   onExitStage={() => handleSetStage("none")}
                 />
               ) : stageMode === "whiteboard" ? (
@@ -1266,37 +1222,6 @@ export function MeetingRoomClient({
                     setPendingBoardSnapshot(base64Png);
                     setAiOpen(true);
                   }}
-                  onClose={() => handleSetStage("none")}
-                />
-              ) : stageMode === "table-tennis" ? (
-                <TableTennisGame
-                  state={tableTennis}
-                  selfSocketId={selfSocketId}
-                  onClaimSeat={(seat) =>
-                    getSocket().emit("game:tt-seat", { roomCode, seat })
-                  }
-                  onStart={(targetScore) =>
-                    getSocket().emit("game:tt-start", { roomCode, targetScore })
-                  }
-                  onMovePaddle={(y) =>
-                    getSocket().emit("game:tt-paddle", { roomCode, y })
-                  }
-                  onShoot={(aimY, power) =>
-                    getSocket().emit("game:tt-shoot", { roomCode, aimY, power })
-                  }
-                  onClose={() => handleSetStage("none")}
-                />
-              ) : stageMode === "badminton" ? (
-                <BadmintonGame
-                  state={badminton}
-                  selfSocketId={selfSocketId}
-                  onClaimSeat={(seat) =>
-                    getSocket().emit("game:bd-seat", { roomCode, seat })
-                  }
-                  onStart={() => getSocket().emit("game:bd-start", { roomCode })}
-                  onInput={(input) =>
-                    getSocket().emit("game:bd-input", { roomCode, ...input })
-                  }
                   onClose={() => handleSetStage("none")}
                 />
               ) : screenSharing && !screenHiddenLocally ? (

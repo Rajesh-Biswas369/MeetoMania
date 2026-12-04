@@ -5,14 +5,12 @@ import type {
   GenericTimerState,
   PomodoroPhase,
   PomodoroState,
-  StageMode,
   StudyGoalItem,
 } from "@/types/socket";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { CircularTimerRing } from "@/components/ui/circular-timer-ring";
 import {
   CheckSquare,
-  Lock,
   Pause,
   Play,
   Plus,
@@ -20,7 +18,6 @@ import {
   Settings2,
   Square,
   Trash2,
-  Unlock,
   X,
 } from "lucide-react";
 
@@ -36,7 +33,6 @@ interface StageTimerCastProps {
     workMinutes?: number;
     shortBreakMinutes?: number;
     longBreakMinutes?: number;
-    gamesLockedInFocus?: boolean;
   }) => void;
   onAddGoal: (text: string) => void;
   onToggleGoal: (goalId: string) => void;
@@ -45,7 +41,6 @@ interface StageTimerCastProps {
   onGenericStart: () => void;
   onGenericPause: () => void;
   onGenericReset: () => void;
-  onLaunchGame: (game: StageMode) => void;
   onExitStage: () => void;
 }
 
@@ -65,7 +60,6 @@ export function StageTimerCast({
   onGenericStart,
   onGenericPause,
   onGenericReset,
-  onLaunchGame,
   onExitStage,
 }: StageTimerCastProps) {
   const [pomoMs, setPomoMs] = useState(pomodoro.remainingMs);
@@ -168,23 +162,6 @@ export function StageTimerCast({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                onPomodoroConfigure({ gamesLockedInFocus: !pomodoro.gamesLockedInFocus })
-              }
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#141418] border border-white/[0.08] text-[11px] text-[#9E9EA9] hover:text-[#F5F5F7] transition-colors"
-              title="Toggle game lock during Focus"
-            >
-              {pomodoro.gamesLockedInFocus ? (
-                <Lock className="w-3 h-3 text-[#FACC15]" />
-              ) : (
-                <Unlock className="w-3 h-3 text-[#5E5E69]" />
-              )}
-              <span className="hidden sm:inline">
-                {pomodoro.gamesLockedInFocus ? "Games Locked" : "Games Open"}
-              </span>
-            </button>
             <button
               type="button"
               onClick={() => setShowConfig((v) => !v)}
@@ -356,30 +333,6 @@ export function StageTimerCast({
                 Apply & Sync Durations
               </button>
             </form>
-          )}
-
-          {isBreak && (
-            <div className="w-full max-w-md p-3.5 rounded-xl bg-[#141418] border border-[#FACC15]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-xs text-[#F5F5F7]">
-                Break time! Challenge someone to Table Tennis or Badminton.
-              </p>
-              <div className="flex gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onLaunchGame("table-tennis")}
-                  className="px-3 py-1.5 rounded-lg bg-[#FACC15] hover:bg-[#F59E0B] text-[#070709] text-xs font-semibold"
-                >
-                  Table Tennis
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onLaunchGame("badminton")}
-                  className="px-3 py-1.5 rounded-lg bg-[#1B1B21] border border-white/[0.1] text-[#F5F5F7] text-xs font-semibold"
-                >
-                  Badminton
-                </button>
-              </div>
-            </div>
           )}
 
           {/* Shared Study Goals */}

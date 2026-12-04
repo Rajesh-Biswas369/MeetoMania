@@ -3,7 +3,7 @@
 **Meet-O-Mania** is a Google Meet–style real-time collaborative study studio built on a **hybrid architecture**:
 
 - **Web App & API Routes (Vercel):** Next.js (App Router, TypeScript), Tailwind CSS, MongoDB/Mongoose, NextAuth Google OAuth + demo email login, and **Meet Master AI** powered by `@google/genai` (`gemini-4-hydrogen` on `v1beta`).
-- **Real-Time Socket.IO Service (Render):** Standalone Node.js + Socket.IO microservice inside `socket-server/` powering WebRTC signaling, live `MM ID` invites, room-wide synced Pomodoro & Countdown/Stopwatch timers, multi-page Whiteboard sync, Chat, and 50Hz break-time multiplayer games (**Table Tennis** & **Badminton**).
+- **Real-Time Socket.IO Service (Render):** Standalone Node.js + Socket.IO microservice inside `socket-server/` powering WebRTC signaling, live `MM ID` invites, room-wide synced Pomodoro & Countdown/Stopwatch timers, multi-page Whiteboard sync, and Chat.
 
 ## Key Features
 
@@ -12,8 +12,7 @@
 - **Adaptive WebRTC Rooms & Screen Sharing:** Pre-Join Lobby with device selectors, active-speaker detection (`AnalyserNode`), local-only Enlarge / Minimize / Hide participant controls, Participants Drawer, and `360p @ 15fps` eco throttling for 5+ participant rooms.
 - **Stage-Casted Synchronized Timers:** Pomodoro and Countdown/Stopwatch timers cast onto the central stage with circular progress rings and shared study goals.
 - **Collaborative Multi-Page Whiteboard with PDF Export:** Matte Charcoal, Crisp White, Math Grid, and Dot Grid canvases synced over Socket.IO, multi-page add/delete scrolling, high-resolution `2x` multi-page **PDF export** (`jsPDF`), and PNG vision analysis with Meet Master AI.
-- **Meet Master AI (`gemini-4-hydrogen`):** Streaming multimodal tutor (`POST /api/ai/meet-master`) using `v1beta`, supporting `medium` / `high` / `xhigh` thinking depth, image/PDF attachments, KaTeX math rendering, and Share-to-Chat / Save-to-Notes hooks.
-- **Break-Time Multiplayer Mini-Games:** 50Hz server-physics **Table Tennis** and **Badminton** playable with cursor movement + left-click shooting as well as keyboard controls.
+- **Meet Master AI (`gemini-2.5-flash` fallback chain):** Streaming multimodal tutor (`POST /api/ai/meet-master`) supporting `medium` / `high` / `xhigh` thinking depth, image/PDF attachments, KaTeX math rendering, and Share-to-Chat / Save-to-Notes hooks.
 
 ---
 

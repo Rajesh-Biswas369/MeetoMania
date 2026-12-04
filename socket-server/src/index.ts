@@ -8,7 +8,6 @@ import { registerInviteHandlers } from "./socket/invites";
 import { registerSignalingHandlers } from "./socket/signaling";
 import { registerTimerHandlers } from "./socket/timers";
 import { registerWhiteboardHandlers } from "./socket/whiteboard";
-import { registerGameHandlers } from "./socket/games";
 
 // Load local env files if present (without overriding Render / host environment variables)
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
@@ -153,7 +152,6 @@ io.on("connection", (socket) => {
   registerSignalingHandlers(io, socket);
   registerTimerHandlers(io, socket);
   registerWhiteboardHandlers(io, socket);
-  registerGameHandlers(io, socket);
 });
 
 async function bootstrap(): Promise<void> {

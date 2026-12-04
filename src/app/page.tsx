@@ -173,26 +173,26 @@ export default async function HomePage() {
               </div>
             </div>
 
-            {/* 05 - Break Mini-Games (col-span-4) */}
+            {/* 05 - Inline Text & PDF Export (col-span-4) */}
             <div className="lg:col-span-4 studio-surface rounded-2xl p-7 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-xs text-[#EF233C]">05</span>
                   <span className="font-mono text-[10px] uppercase tracking-wider text-[#5E5E69]">
-                    50HZ PHYSICS
+                    BLUETOOTH AUDIO
                   </span>
                 </div>
                 <h3 className="mt-4 text-lg font-semibold tracking-tight text-[#F5F5F7]">
-                  Break-Time Arenas
+                  Live Audio &amp; Speaker Routing
                 </h3>
                 <p className="mt-2 text-sm text-[#9E9EA9] leading-relaxed">
-                  Table Tennis and aerodynamic Badminton on stage with Spectator Mode and Focus
-                  Lock.
+                  Hot-plug Bluetooth mic &amp; headset switching, live input meters, and instant
+                  speaker output testing.
                 </p>
               </div>
               <div className="mt-6 pt-4 border-t border-white/[0.06] flex items-center justify-between font-mono text-[11px]">
-                <span className="text-[#9E9EA9]">2 PLAYERS + SPECTATORS</span>
-                <span className="text-[#FACC15]">BREAK</span>
+                <span className="text-[#9E9EA9]">HOT-PLUG DEVICE SYNC</span>
+                <span className="text-[#FACC15]">AUDIO</span>
               </div>
             </div>
 

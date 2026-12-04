@@ -155,7 +155,6 @@ export function registerTimerHandlers(io: Server, socket: Socket): void {
       workMinutes?: number;
       shortBreakMinutes?: number;
       longBreakMinutes?: number;
-      gamesLockedInFocus?: boolean;
     }) => {
       const room = getRoom(payload.roomCode);
       if (!room) return;
@@ -176,9 +175,6 @@ export function registerTimerHandlers(io: Server, socket: Socket): void {
         payload.longBreakMinutes <= 90
       ) {
         room.pomodoro.longBreakMinutes = Math.round(payload.longBreakMinutes);
-      }
-      if (typeof payload.gamesLockedInFocus === "boolean") {
-        room.pomodoro.gamesLockedInFocus = payload.gamesLockedInFocus;
       }
       if (!room.pomodoro.isRunning) {
         room.pomodoro.remainingMs = getPhaseDurationMs(room, room.pomodoro.phase);

@@ -92,8 +92,6 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
           whiteboardPages: room.whiteboardPages,
           whiteboardStrokes: room.whiteboardStrokes,
           whiteboardBg: room.whiteboardBg,
-          tableTennis: room.tableTennis,
-          badminton: room.badminton,
         });
 
         socket.to(`room:${roomCode}`).emit("room:peer-joined", { peer });
@@ -234,36 +232,6 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
     if (peer) {
       room.peers.delete(socket.id);
       socket.leave(`room:${room.roomCode}`);
-
-      let ttChanged = false;
-      if (room.tableTennis.player1?.socketId === socket.id) {
-        room.tableTennis.player1 = null;
-        room.tableTennis.status = "waiting";
-        ttChanged = true;
-      }
-      if (room.tableTennis.player2?.socketId === socket.id) {
-        room.tableTennis.player2 = null;
-        room.tableTennis.status = "waiting";
-        ttChanged = true;
-      }
-      if (ttChanged) {
-        io.to(`room:${room.roomCode}`).emit("game:tt-state", room.tableTennis);
-      }
-
-      let bdChanged = false;
-      if (room.badminton.player1?.socketId === socket.id) {
-        room.badminton.player1 = null;
-        room.badminton.status = "waiting";
-        bdChanged = true;
-      }
-      if (room.badminton.player2?.socketId === socket.id) {
-        room.badminton.player2 = null;
-        room.badminton.status = "waiting";
-        bdChanged = true;
-      }
-      if (bdChanged) {
-        io.to(`room:${room.roomCode}`).emit("game:bd-state", room.badminton);
-      }
 
       socket.to(`room:${room.roomCode}`).emit("room:peer-left", {
         socketId: socket.id,

@@ -5,11 +5,11 @@ import { Providers } from "@/components/Providers";
 export const metadata: Metadata = {
   title: "Meet-O-Mania — Collaborative Study Studio",
   description:
-    "Focused group study rooms with WebRTC video, centralized synchronized timers, collaborative whiteboard with PDF export, Meet Master AI, and break-time mini-games.",
+    "Focused group study rooms with WebRTC video, centralized synchronized timers, collaborative whiteboard with PDF export, and Meet Master AI.",
   openGraph: {
     title: "Meet-O-Mania — Collaborative Study Studio",
     description:
-      "Focused group study rooms with WebRTC video, centralized synchronized timers, collaborative whiteboard, Meet Master AI, and break-time mini-games.",
+      "Focused group study rooms with WebRTC video, centralized synchronized timers, collaborative whiteboard with PDF export, and Meet Master AI.",
     siteName: "Meet-O-Mania",
     type: "website",
   },

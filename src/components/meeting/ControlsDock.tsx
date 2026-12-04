@@ -17,7 +17,6 @@ import {
   Hand,
   Timer,
   PenTool,
-  Gamepad2,
   Sparkles,
   MessageSquare,
   UserPlus,
@@ -110,7 +109,6 @@ export function ControlsDock({
   onLeave,
 }: ControlsDockProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [gamesOpen, setGamesOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
 
   return (
@@ -157,7 +155,6 @@ export function ControlsDock({
             setDevicesOpen(open);
             if (open) {
               setToolsOpen(false);
-              setGamesOpen(false);
               onRefreshDevices();
             }
           }}
@@ -314,7 +311,6 @@ export function ControlsDock({
           onOpenChange={(open) => {
             setToolsOpen(open);
             if (open) {
-              setGamesOpen(false);
               setDevicesOpen(false);
             }
           }}
@@ -378,70 +374,6 @@ export function ControlsDock({
             <PenTool className="w-4 h-4" />
           </DockIcon>
         </DockItem>
-
-        {/* Break Games MorphingPopover */}
-        <MorphingPopover
-          open={gamesOpen}
-          onOpenChange={(open) => {
-            setGamesOpen(open);
-            if (open) {
-              setToolsOpen(false);
-              setDevicesOpen(false);
-            }
-          }}
-        >
-          <MorphingPopoverTrigger
-            className={`inline-flex h-10 items-center justify-center gap-1.5 px-3 rounded-xl border text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]/60 ${
-              stageMode === "table-tennis" || stageMode === "badminton"
-                ? "bg-[#FACC15] border-[#FACC15] text-[#070709] font-semibold"
-                : "bg-[#1B1B21] border-white/[0.08] text-[#F5F5F7] hover:border-[#FACC15]/40"
-            }`}
-            title="Break Games"
-          >
-            <Gamepad2 className="w-4 h-4" />
-            <span className="hidden md:inline">Games</span>
-          </MorphingPopoverTrigger>
-          <MorphingPopoverContent className="bottom-12 left-0 w-48 space-y-1">
-            <button
-              type="button"
-              onClick={() => {
-                onSetStage(stageMode === "table-tennis" ? "none" : "table-tennis");
-                setGamesOpen(false);
-              }}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-[#F5F5F7] hover:bg-[#1B1B21]"
-            >
-              <span>Table Tennis</span>
-              {stageMode === "table-tennis" && (
-                <span className="font-mono text-[10px] text-[#EF233C]">ON</span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onSetStage(stageMode === "badminton" ? "none" : "badminton");
-                setGamesOpen(false);
-              }}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-[#F5F5F7] hover:bg-[#1B1B21]"
-            >
-              <span>Badminton</span>
-              {stageMode === "badminton" && (
-                <span className="font-mono text-[10px] text-[#EF233C]">ON</span>
-              )}
-            </button>
-            {(stageMode === "table-tennis" || stageMode === "badminton") && (
-              <button
-                type="button"
-                onClick={() => {
-                  onSetStage("none");
-                  setGamesOpen(false);
-                }}
-                className="w-full text-left px-3 py-1.5 rounded-lg text-[11px] text-[#EF233C] hover:bg-[#1B1B21]"
-              >
-                Exit Game Stage
-              </button>
-            )}
-          </MorphingPopoverContent>
-        </MorphingPopover>
 
         {/* Meet Master AI */}
         <DockItem

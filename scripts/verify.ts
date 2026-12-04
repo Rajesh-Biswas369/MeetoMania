@@ -78,7 +78,6 @@ async function runTests() {
   });
   assert.ok(getRoom("mm-test-123"));
   room.timerInterval = setInterval(() => {}, 10000);
-  room.gameInterval = setInterval(() => {}, 10000);
   room.peers.delete("sock-1");
   cleanupRoomIfEmpty("mm-test-123");
   assert.equal(getRoom("mm-test-123"), undefined);
