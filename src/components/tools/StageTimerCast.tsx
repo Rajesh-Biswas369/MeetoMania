@@ -341,64 +341,65 @@ export function StageTimerCast({
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col items-center justify-center gap-6">
-          {/* Animated Phase Switcher */}
-          <div className="inline-flex p-1 rounded-xl bg-[#141418] border border-white/[0.08]">
-            <AnimatedBackground
-              defaultValue={pomodoro.phase}
-              onValueChange={(val) => {
-                if (val === "work" || val === "shortBreak" || val === "longBreak") {
-                  onPomodoroReset(val);
-                }
-              }}
-              className={isBreak ? "bg-[#FACC15]" : "bg-fiery"}
-            >
-              <button
-                type="button"
-                data-id="work"
-                className="px-3.5 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-white"
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 sm:px-6">
+          <div className="w-full min-h-full flex flex-col items-center justify-center gap-5">
+            {/* Animated Phase Switcher */}
+            <div className="inline-flex shrink-0 p-1 rounded-xl bg-[#141418] border border-white/[0.08]">
+              <AnimatedBackground
+                defaultValue={pomodoro.phase}
+                onValueChange={(val) => {
+                  if (val === "work" || val === "shortBreak" || val === "longBreak") {
+                    onPomodoroReset(val);
+                  }
+                }}
+                className={isBreak ? "bg-[#FACC15]" : "bg-fiery"}
               >
-                Focus
-              </button>
-              <button
-                type="button"
-                data-id="shortBreak"
-                className="px-3.5 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-[#070709] data-[checked=true]:font-semibold"
-              >
-                Short Break
-              </button>
-              <button
-                type="button"
-                data-id="longBreak"
-                className="px-3.5 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-[#070709] data-[checked=true]:font-semibold"
-              >
-                Long Break
-              </button>
-            </AnimatedBackground>
-          </div>
+                <button
+                  type="button"
+                  data-id="work"
+                  className="px-3.5 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-white"
+                >
+                  Focus
+                </button>
+                <button
+                  type="button"
+                  data-id="shortBreak"
+                  className="px-3.5 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-[#070709] data-[checked=true]:font-semibold"
+                >
+                  Short Break
+                </button>
+                <button
+                  type="button"
+                  data-id="longBreak"
+                  className="px-3.5 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-[#070709] data-[checked=true]:font-semibold"
+                >
+                  Long Break
+                </button>
+              </AnimatedBackground>
+            </div>
 
-          {/* Crisp Static Monospace Countdown inside Circular Ring */}
-          <div className="flex flex-col items-center">
-            <CircularTimerRing
-              progress={progressPct}
-              size={256}
-              strokeWidth={7}
-              variant={isBreak ? "break" : "focus"}
-            >
-              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#5E5E69] mb-1">
-                {pomodoro.phase === "work" ? "Focus" : "Break"}
-              </span>
-              <div className="font-mono tabular-nums leading-none tracking-tight text-5xl sm:text-6xl font-extrabold text-white flex items-center justify-center select-none">
-                <span>{String(mins).padStart(2, "0")}</span>
-                <span className="mx-1.5 text-[#9E9EA9]">:</span>
-                <span>{String(secs).padStart(2, "0")}</span>
-              </div>
-              <span className="mt-1.5 font-mono text-[10px] tabular-nums text-[#9E9EA9]">
-                {Math.round(progressPct)}%
-              </span>
-            </CircularTimerRing>
+            {/* Crisp Static Monospace Countdown centered inside Circular Ring */}
+            <div className="flex flex-col items-center shrink-0">
+              <CircularTimerRing
+                progress={progressPct}
+                size={212}
+                strokeWidth={7}
+                variant={isBreak ? "break" : "focus"}
+              >
+                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#9E9EA9] mb-1">
+                  {pomodoro.phase === "work" ? "Focus" : "Break"}
+                </span>
+                <div className="font-mono tabular-nums leading-none tracking-tight text-4xl sm:text-5xl font-extrabold text-white flex items-center justify-center select-none">
+                  <span>{String(mins).padStart(2, "0")}</span>
+                  <span className="mx-1.5 text-[#9E9EA9]">:</span>
+                  <span>{String(secs).padStart(2, "0")}</span>
+                </div>
+                <span className="mt-1.5 font-mono text-[10px] tabular-nums text-[#9E9EA9]">
+                  {Math.round(progressPct)}%
+                </span>
+              </CircularTimerRing>
 
-            <div className="mt-5 flex items-center justify-center gap-2.5">
+              <div className="mt-4 flex items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={pomodoro.isRunning ? onPomodoroPause : onPomodoroStart}
@@ -494,6 +495,7 @@ export function StageTimerCast({
           )}
 
           {sharedGoalsDifferenceSection}
+          </div>
         </div>
       </div>
     );
@@ -539,61 +541,62 @@ export function StageTimerCast({
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col items-center justify-center gap-6">
-        <div className="inline-flex p-1 rounded-xl bg-[#141418] border border-white/[0.08]">
-          <AnimatedBackground
-            defaultValue={genericTimer.mode}
-            onValueChange={(val) => {
-              if (val === "countdown") {
-                onGenericConfigure("countdown", genericTimer.durationMs);
-              } else if (val === "stopwatch") {
-                onGenericConfigure("stopwatch");
-              }
-            }}
-            className="bg-fiery"
-          >
-            <button
-              type="button"
-              data-id="countdown"
-              className="px-4 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-white"
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="w-full min-h-full flex flex-col items-center justify-center gap-5">
+          <div className="inline-flex shrink-0 p-1 rounded-xl bg-[#141418] border border-white/[0.08]">
+            <AnimatedBackground
+              defaultValue={genericTimer.mode}
+              onValueChange={(val) => {
+                if (val === "countdown") {
+                  onGenericConfigure("countdown", genericTimer.durationMs);
+                } else if (val === "stopwatch") {
+                  onGenericConfigure("stopwatch");
+                }
+              }}
+              className="bg-fiery"
             >
-              Countdown
-            </button>
-            <button
-              type="button"
-              data-id="stopwatch"
-              className="px-4 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-white"
-            >
-              Stopwatch
-            </button>
-          </AnimatedBackground>
-        </div>
+              <button
+                type="button"
+                data-id="countdown"
+                className="px-4 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-white"
+              >
+                Countdown
+              </button>
+              <button
+                type="button"
+                data-id="stopwatch"
+                className="px-4 py-1.5 text-xs font-medium text-[#9E9EA9] data-[checked=true]:text-white"
+              >
+                Stopwatch
+              </button>
+            </AnimatedBackground>
+          </div>
 
-        <div className="flex flex-col items-center">
-          <CircularTimerRing
-            progress={progressPct}
-            size={272}
-            strokeWidth={7}
-            variant="focus"
-          >
-            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#5E5E69] mb-1.5">
-              {genericTimer.mode === "countdown" ? "Remaining" : "Elapsed"}
-            </span>
-            <div className="font-mono tabular-nums leading-none tracking-tight text-4xl sm:text-5xl font-extrabold text-white flex items-center justify-center select-none">
-              <span>{String(genH).padStart(2, "0")}</span>
-              <span className="mx-1 text-[#9E9EA9]">:</span>
-              <span>{String(genM).padStart(2, "0")}</span>
-              <span className="mx-1 text-[#9E9EA9]">:</span>
-              <span>{String(genS).padStart(2, "0")}</span>
-            </div>
-            {genericTimer.mode === "countdown" && (
-              <span className="mt-1.5 font-mono text-[10px] tabular-nums text-[#9E9EA9]">
-                {Math.round(progressPct)}%
+          <div className="flex flex-col items-center shrink-0">
+            <CircularTimerRing
+              progress={progressPct}
+              size={224}
+              strokeWidth={7}
+              variant="focus"
+            >
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#9E9EA9] mb-1.5">
+                {genericTimer.mode === "countdown" ? "Remaining" : "Elapsed"}
               </span>
-            )}
-          </CircularTimerRing>
+              <div className="font-mono tabular-nums leading-none tracking-tight text-3xl sm:text-4xl font-extrabold text-white flex items-center justify-center select-none">
+                <span>{String(genH).padStart(2, "0")}</span>
+                <span className="mx-1 text-[#9E9EA9]">:</span>
+                <span>{String(genM).padStart(2, "0")}</span>
+                <span className="mx-1 text-[#9E9EA9]">:</span>
+                <span>{String(genS).padStart(2, "0")}</span>
+              </div>
+              {genericTimer.mode === "countdown" && (
+                <span className="mt-1.5 font-mono text-[10px] tabular-nums text-[#9E9EA9]">
+                  {Math.round(progressPct)}%
+                </span>
+              )}
+            </CircularTimerRing>
 
-          <div className="mt-5 flex items-center justify-center gap-2.5">
+            <div className="mt-4 flex items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={genericTimer.isRunning ? onGenericPause : onGenericStart}
@@ -688,6 +691,7 @@ export function StageTimerCast({
         )}
 
         {sharedGoalsDifferenceSection}
+        </div>
       </div>
     </div>
   );
