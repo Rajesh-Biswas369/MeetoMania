@@ -6,7 +6,7 @@ import { DashboardClient } from "@/components/dashboard/DashboardClient";
 export default async function DashboardPage() {
   const session = await getServerSession(authOptions);
   if (!session) {
-    redirect("/login");
+    redirect("/login?callbackUrl=%2Fdashboard");
   }
 
   return <DashboardClient />;

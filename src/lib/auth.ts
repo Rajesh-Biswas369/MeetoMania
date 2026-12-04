@@ -210,6 +210,20 @@ export const authOptions: NextAuthOptions = {
       return token;
     },
 
+    async redirect({ url, baseUrl }) {
+      if (url.startsWith("/") && !url.startsWith("//")) {
+        return `${baseUrl}${url}`;
+      }
+      try {
+        if (new URL(url).origin === baseUrl) {
+          return url;
+        }
+      } catch {
+        // Invalid URL -> default to /dashboard
+      }
+      return `${baseUrl}/dashboard`;
+    },
+
     async session({ session, token }) {
       if (session.user) {
         session.user.id = token.userId ?? "";

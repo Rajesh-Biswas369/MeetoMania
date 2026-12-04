@@ -2,7 +2,19 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { BrandWordmark } from "@/components/BrandWordmark";
-import { Mic, MicOff, Video, VideoOff } from "lucide-react";
+import {
+  acquireAudioTrackWithFallback,
+  acquireVideoTrackWithFallback,
+  loadSavedDevicePrefs,
+  playSpeakerTestChime,
+  PREF_CAM_KEY,
+  PREF_MIC_KEY,
+  PREF_SPEAKER_KEY,
+  saveDevicePref,
+  useMediaDevices,
+  useMicLevel,
+} from "@/hooks/useMediaDevices";
+import { Mic, MicOff, RefreshCw, Video, VideoOff, Volume2 } from "lucide-react";
 import Link from "next/link";
 
 export interface PreJoinResult {
@@ -10,6 +22,7 @@ export interface PreJoinResult {
   camOn: boolean;
   audioDeviceId: string;
   videoDeviceId: string;
+  speakerDeviceId: string;
   stream: MediaStream | null;
 }
 
@@ -32,15 +45,43 @@ export function PreJoinLobby({
 }: PreJoinLobbyProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const hasJoinedRef = useRef(false);
 
+  const initialPrefs = useRef(loadSavedDevicePrefs());
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
-  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
-  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
-  const [audioDeviceId, setAudioDeviceId] = useState("");
-  const [videoDeviceId, setVideoDeviceId] = useState("");
+  const [audioDeviceId, setAudioDeviceId] = useState(initialPrefs.current.micId);
+  const [videoDeviceId, setVideoDeviceId] = useState(initialPrefs.current.camId);
+  const [speakerDeviceId, setSpeakerDeviceId] = useState(
+    initialPrefs.current.speakerId
+  );
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [permissionNote, setPermissionNote] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
+  const [testingSpeaker, setTestingSpeaker] = useState(false);
+
+  const {
+    microphones,
+    speakers,
+    cameras,
+    refreshing,
+    sinkSupported,
+    refreshDevices,
+  } = useMediaDevices();
+
+  const micLevel = useMicLevel(
+    previewStream,
+    micOn && Boolean(previewStream?.getAudioTracks().length)
+  );
+
+  // Stop preview tracks if user leaves without joining
+  useEffect(() => {
+    return () => {
+      if (!hasJoinedRef.current && streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -49,36 +90,53 @@ export function PreJoinLobby({
       setInitializing(true);
       setPermissionNote(null);
 
+      // Stop old tracks first so Windows Bluetooth HFP/HSP mic lock releases cleanly
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
 
       let acquired: MediaStream | null = null;
-      try {
-        acquired = await navigator.mediaDevices.getUserMedia({
-          audio: audioDeviceId ? { deviceId: { exact: audioDeviceId } } : true,
-          video: videoDeviceId ? { deviceId: { exact: videoDeviceId } } : true,
-        });
-      } catch {
+      const notes: string[] = [];
+
+      // Single combined getUserMedia when using defaults so browser only prompts once
+      if (!audioDeviceId && !videoDeviceId) {
         try {
           acquired = await navigator.mediaDevices.getUserMedia({
-            audio: audioDeviceId ? { deviceId: { exact: audioDeviceId } } : true,
-            video: false,
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: true,
           });
-          if (active) {
-            setCamOn(false);
-            setPermissionNote("Camera unavailable or denied. Joining in Audio-only mode.");
-          }
         } catch {
-          if (active) {
-            setMicOn(false);
-            setCamOn(false);
-            setPermissionNote(
-              "Camera & microphone permissions unavailable. Joining in Listen-only mode."
-            );
-          }
+          // Fall back gracefully below
         }
+      }
+
+      if (!acquired) {
+        const [audioRes, videoRes] = await Promise.all([
+          acquireAudioTrackWithFallback(audioDeviceId || undefined),
+          acquireVideoTrackWithFallback(videoDeviceId || undefined),
+        ]);
+
+        if (audioRes.fallbackReason) {
+          notes.push(audioRes.fallbackReason);
+        }
+        if (!videoRes.track) {
+          if (active) setCamOn(false);
+          notes.push("Camera unavailable or denied. Audio-only preview active.");
+        }
+        if (!audioRes.track) {
+          if (active) setMicOn(false);
+          notes.push("Microphone unavailable. Listen-only mode active.");
+        }
+
+        const tracks: MediaStreamTrack[] = [];
+        if (audioRes.track) tracks.push(audioRes.track);
+        if (videoRes.track) tracks.push(videoRes.track);
+        acquired = tracks.length > 0 ? new MediaStream(tracks) : null;
       }
 
       if (!active) {
@@ -87,29 +145,25 @@ export function PreJoinLobby({
       }
 
       streamRef.current = acquired;
+      setPreviewStream(acquired);
       if (videoRef.current) {
         videoRef.current.srcObject = acquired;
       }
-
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        if (active) {
-          setAudioDevices(devices.filter((d) => d.kind === "audioinput"));
-          setVideoDevices(devices.filter((d) => d.kind === "videoinput"));
-        }
-      } catch {
-        // Ignore enumerate errors
+      if (notes.length > 0) {
+        setPermissionNote(notes[0]);
       }
 
+      // Always enumerateDevices AFTER permission succeeds so Bluetooth labels appear
+      await refreshDevices();
       if (active) setInitializing(false);
     }
 
-    initDevices();
+    void initDevices();
 
     return () => {
       active = false;
     };
-  }, [audioDeviceId, videoDeviceId]);
+  }, [audioDeviceId, videoDeviceId, refreshDevices]);
 
   useEffect(() => {
     const stream = streamRef.current;
@@ -122,7 +176,33 @@ export function PreJoinLobby({
     });
   }, [micOn, camOn]);
 
+  const handleMicChange = (val: string) => {
+    setAudioDeviceId(val);
+    saveDevicePref(PREF_MIC_KEY, val);
+  };
+
+  const handleCamChange = (val: string) => {
+    setVideoDeviceId(val);
+    saveDevicePref(PREF_CAM_KEY, val);
+  };
+
+  const handleSpeakerChange = (val: string) => {
+    setSpeakerDeviceId(val);
+    saveDevicePref(PREF_SPEAKER_KEY, val);
+  };
+
+  const handleTestSpeaker = async () => {
+    if (testingSpeaker) return;
+    setTestingSpeaker(true);
+    try {
+      await playSpeakerTestChime(speakerDeviceId || undefined);
+    } finally {
+      setTimeout(() => setTestingSpeaker(false), 420);
+    }
+  };
+
   const handleJoinClick = () => {
+    hasJoinedRef.current = true;
     const stream = streamRef.current;
     if (stream) {
       stream.getAudioTracks().forEach((t) => {
@@ -132,11 +212,15 @@ export function PreJoinLobby({
         t.enabled = camOn;
       });
     }
+    saveDevicePref(PREF_MIC_KEY, audioDeviceId);
+    saveDevicePref(PREF_CAM_KEY, videoDeviceId);
+    saveDevicePref(PREF_SPEAKER_KEY, speakerDeviceId);
     onJoin({
       micOn: Boolean(stream?.getAudioTracks().length) && micOn,
       camOn: Boolean(stream?.getVideoTracks().length) && camOn,
       audioDeviceId,
       videoDeviceId,
+      speakerDeviceId,
       stream,
     });
   };
@@ -154,7 +238,7 @@ export function PreJoinLobby({
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-5 gap-8 items-center">
-        {/* Local Video Preview */}
+        {/* Local Video Preview & Audio/Video Selectors */}
         <div className="lg:col-span-3 space-y-4">
           <div className="relative aspect-video rounded-xl overflow-hidden bg-[#121216] border border-white/[0.08] shadow-2xl flex items-center justify-center">
             <video
@@ -163,11 +247,11 @@ export function PreJoinLobby({
               muted
               playsInline
               className={`w-full h-full object-cover -scale-x-100 ${
-                camOn && streamRef.current?.getVideoTracks().length ? "block" : "hidden"
+                camOn && previewStream?.getVideoTracks().length ? "block" : "hidden"
               }`}
             />
 
-            {(!camOn || !streamRef.current?.getVideoTracks().length) && (
+            {(!camOn || !previewStream?.getVideoTracks().length) && (
               <div className="flex flex-col items-center justify-center text-center p-6">
                 <div className="w-20 h-20 rounded-full bg-[#1B1B21] border border-white/[0.1] flex items-center justify-center font-mono text-2xl font-bold text-[#F5F5F7] mb-3">
                   {userName.charAt(0).toUpperCase()}
@@ -213,32 +297,115 @@ export function PreJoinLobby({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <select
-              value={audioDeviceId}
-              onChange={(e) => setAudioDeviceId(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.08] text-xs text-[#9E9EA9] focus:outline-none focus:border-[#EF233C]/45"
-            >
-              <option value="">Default Microphone</option>
-              {audioDevices.map((d, idx) => (
-                <option key={d.deviceId || idx} value={d.deviceId}>
-                  {d.label || `Microphone ${idx + 1}`}
-                </option>
-              ))}
-            </select>
+          {/* Device Selectors + Mic Meter + Speaker Test + Refresh */}
+          <div className="p-3.5 rounded-xl bg-[#0E0E11] border border-white/[0.08] space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#5E5E69]">
+                Audio &amp; Video Devices (Bluetooth Supported)
+              </span>
+              <button
+                type="button"
+                onClick={() => void refreshDevices()}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9] hover:text-[#F5F5F7] transition-colors disabled:opacity-50"
+                title="Refresh connected microphones, speakers, and cameras"
+                aria-label="Refresh Devices"
+              >
+                <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />
+                <span>Refresh Devices</span>
+              </button>
+            </div>
 
-            <select
-              value={videoDeviceId}
-              onChange={(e) => setVideoDeviceId(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.08] text-xs text-[#9E9EA9] focus:outline-none focus:border-[#EF233C]/45"
-            >
-              <option value="">Default Camera</option>
-              {videoDevices.map((d, idx) => (
-                <option key={d.deviceId || idx} value={d.deviceId}>
-                  {d.label || `Camera ${idx + 1}`}
-                </option>
-              ))}
-            </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5 min-w-0">
+                <label className="block font-mono text-[10px] text-[#9E9EA9]">
+                  Microphone
+                </label>
+                <select
+                  value={audioDeviceId}
+                  onChange={(e) => handleMicChange(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#EF233C]/45"
+                >
+                  <option value="">Default Microphone</option>
+                  {microphones.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+                {/* Live Mic Input Level Meter */}
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span className="font-mono text-[9px] text-[#5E5E69] shrink-0">
+                    LEVEL
+                  </span>
+                  <div className="flex-1 h-1.5 rounded-full bg-[#141418] overflow-hidden border border-white/[0.05]">
+                    <div
+                      className="h-full transition-all duration-75 rounded-full bg-gradient-to-r from-[#EF233C] to-[#FACC15]"
+                      style={{ width: `${micOn ? micLevel : 0}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 min-w-0">
+                <label className="block font-mono text-[10px] text-[#9E9EA9]">
+                  Camera
+                </label>
+                <select
+                  value={videoDeviceId}
+                  onChange={(e) => handleCamChange(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#EF233C]/45"
+                >
+                  <option value="">Default Camera</option>
+                  {cameras.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Speaker Output Selector + Test Chime */}
+            <div className="space-y-1.5 min-w-0">
+              <label className="block font-mono text-[10px] text-[#9E9EA9]">
+                Speaker Output
+              </label>
+              <div className="flex items-center gap-2">
+                {sinkSupported ? (
+                  <select
+                    value={speakerDeviceId}
+                    onChange={(e) => handleSpeakerChange(e.target.value)}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#EF233C]/45"
+                  >
+                    <option value="">System Default Speaker</option>
+                    {speakers.map((d, idx) => (
+                      <option key={d.deviceId || idx} value={d.deviceId}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#141418] border border-white/[0.06] text-xs text-[#5E5E69] truncate">
+                    System Default Speaker (browser handles output routing)
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleTestSpeaker()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium shrink-0 transition-colors ${
+                    testingSpeaker
+                      ? "bg-[#FACC15]/15 border-[#FACC15]/50 text-[#FACC15]"
+                      : "bg-[#141418] hover:bg-[#1B1B21] border-white/[0.08] text-[#F5F5F7]"
+                  }`}
+                  title="Play test sound through selected speaker"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-[#FACC15]" />
+                  <span>{testingSpeaker ? "Playing" : "Test"}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 

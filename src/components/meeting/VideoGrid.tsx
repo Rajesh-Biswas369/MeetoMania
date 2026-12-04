@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import type { RoomPeer } from "@/types/socket";
+import { applyMediaSinkId } from "@/hooks/useMediaDevices";
 import { EyeOff, Hand, Maximize2, MicOff, Minimize2, MonitorUp } from "lucide-react";
 
 export interface GridParticipant {
@@ -21,6 +22,7 @@ interface VideoTileProps extends GridParticipant {
   compact?: boolean;
   enlarged?: boolean;
   pauseVideoWhenIdle?: boolean;
+  speakerId?: string;
   onToggleEnlarge?: (socketId: string) => void;
   onToggleHide?: (socketId: string) => void;
 }
@@ -76,7 +78,7 @@ function useActiveSpeaker(stream: MediaStream | null, micOn: boolean): boolean {
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       if (ctx) {
-        ctx.close().catch(() => {});
+        ctx.close().catch(() => { });
       }
     };
   }, [stream, micOn]);
@@ -98,6 +100,7 @@ export function VideoTile({
   compact = false,
   enlarged = false,
   pauseVideoWhenIdle = false,
+  speakerId,
   onToggleEnlarge,
   onToggleHide,
 }: VideoTileProps) {
@@ -110,21 +113,24 @@ export function VideoTile({
 
   const hasVideo = Boolean(
     stream &&
-      stream.getVideoTracks().length > 0 &&
-      (camOn || screenSharing) &&
-      !idlePaused
+    stream.getVideoTracks().length > 0 &&
+    (camOn || screenSharing) &&
+    !idlePaused
   );
 
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
     el.srcObject = stream;
+    if (!isLocal) {
+      void applyMediaSinkId(el, speakerId);
+    }
     if (idlePaused) {
       el.pause();
     } else if (stream) {
-      el.play().catch(() => {});
+      el.play().catch(() => { });
     }
-  }, [stream, hasVideo, idlePaused]);
+  }, [stream, hasVideo, idlePaused, isLocal, speakerId]);
 
   const initials = name
     .split(" ")
@@ -135,28 +141,24 @@ export function VideoTile({
 
   return (
     <div
-      className={`group relative rounded-[12px] overflow-hidden bg-[#121216] transition-all duration-200 flex items-center justify-center ${
-        enlarged
-          ? "w-full h-full min-h-[260px]"
-          : compact
+      className={`group relative rounded-[12px] overflow-hidden bg-[#121216] transition-all duration-200 flex items-center justify-center ${enlarged
+        ? "w-full h-full min-h-[260px]"
+        : compact
           ? "h-32 sm:h-36 w-full min-w-[170px] sm:min-w-0"
           : "w-full h-full min-h-[200px]"
-      } ${
-        isSpeaking
+        } ${isSpeaking
           ? "ring-1 ring-[#EF233C] shadow-[0_0_20px_rgba(239,35,60,0.18)] border border-[#EF233C]/60"
           : "border border-white/[0.08]"
-      }`}
+        }`}
     >
       <video
         ref={videoRef}
         autoPlay
         playsInline
         muted={isLocal}
-        className={`w-full h-full ${
-          screenSharing && enlarged ? "object-contain bg-black" : "object-cover"
-        } ${isLocal && !screenSharing ? "-scale-x-100" : ""} ${
-          hasVideo ? "block" : "hidden"
-        }`}
+        className={`w-full h-full ${screenSharing && enlarged ? "object-contain bg-black" : "object-cover"
+          } ${isLocal && !screenSharing ? "-scale-x-100" : ""} ${hasVideo ? "block" : "hidden"
+          }`}
       />
 
       {!hasVideo && (
@@ -166,19 +168,17 @@ export function VideoTile({
             <img
               src={avatar}
               alt={name}
-              className={`${
-                compact ? "w-11 h-11" : enlarged ? "w-24 h-24" : "w-16 h-16"
-              } rounded-full object-cover border border-white/[0.14]`}
+              className={`${compact ? "w-11 h-11" : enlarged ? "w-24 h-24" : "w-16 h-16"
+                } rounded-full object-cover border border-white/[0.14]`}
             />
           ) : (
             <div
-              className={`${
-                compact
-                  ? "w-11 h-11 text-sm"
-                  : enlarged
+              className={`${compact
+                ? "w-11 h-11 text-sm"
+                : enlarged
                   ? "w-24 h-24 text-3xl"
                   : "w-16 h-16 text-xl"
-              } rounded-full bg-[#1B1B21] border border-white/[0.1] flex items-center justify-center font-mono font-semibold text-[#F5F5F7]`}
+                } rounded-full bg-[#1B1B21] border border-white/[0.1] flex items-center justify-center font-mono font-semibold text-[#F5F5F7]`}
             >
               {initials || "M"}
             </div>
@@ -189,9 +189,8 @@ export function VideoTile({
       {/* Top-left local view actions (Enlarge / Hide locally) */}
       {(onToggleEnlarge || onToggleHide) && (
         <div
-          className={`absolute top-2.5 left-2.5 flex items-center gap-1 transition-opacity ${
-            enlarged ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-          }`}
+          className={`absolute top-2.5 left-2.5 flex items-center gap-1 transition-opacity ${enlarged ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+            }`}
         >
           {onToggleEnlarge && (
             <button
@@ -282,6 +281,7 @@ interface VideoGridProps {
   layout?: "grid" | "column" | "strip";
   filmstrip?: boolean;
   pauseVideoWhenIdle?: boolean;
+  speakerId?: string;
   onToggleEnlarge?: (socketId: string) => void;
   onToggleHide?: (socketId: string) => void;
 }
@@ -295,6 +295,7 @@ export function VideoGrid({
   layout,
   filmstrip = false,
   pauseVideoWhenIdle = false,
+  speakerId,
   onToggleEnlarge,
   onToggleHide,
 }: VideoGridProps) {
@@ -303,19 +304,19 @@ export function VideoGrid({
   const items: GridParticipant[] = explicitParticipants ?? [
     ...(localPeer
       ? [
-          {
-            socketId: "local",
-            name: localPeer.name,
-            mateId: localPeer.mateId,
-            avatar: localPeer.avatar,
-            stream: localStream,
-            isLocal: true,
-            micOn: localPeer.micOn,
-            camOn: localPeer.camOn,
-            handRaised: localPeer.handRaised,
-            screenSharing: localPeer.screenSharing,
-          },
-        ]
+        {
+          socketId: "local",
+          name: localPeer.name,
+          mateId: localPeer.mateId,
+          avatar: localPeer.avatar,
+          stream: localStream,
+          isLocal: true,
+          micOn: localPeer.micOn,
+          camOn: localPeer.camOn,
+          handRaised: localPeer.handRaised,
+          screenSharing: localPeer.screenSharing,
+        },
+      ]
       : []),
     ...peers.map((p) => ({
       socketId: p.socketId,
@@ -340,6 +341,7 @@ export function VideoGrid({
             {...item}
             compact
             pauseVideoWhenIdle={pauseVideoWhenIdle}
+            speakerId={speakerId}
             onToggleEnlarge={onToggleEnlarge}
             onToggleHide={onToggleHide}
           />
@@ -357,6 +359,7 @@ export function VideoGrid({
             {...item}
             compact
             pauseVideoWhenIdle={pauseVideoWhenIdle}
+            speakerId={speakerId}
             onToggleEnlarge={onToggleEnlarge}
             onToggleHide={onToggleHide}
           />
@@ -370,12 +373,12 @@ export function VideoGrid({
     totalCount === 1
       ? "grid-cols-1 max-w-4xl mx-auto"
       : totalCount === 2
-      ? "grid-cols-1 md:grid-cols-2"
-      : totalCount <= 4
-      ? "grid-cols-1 sm:grid-cols-2"
-      : totalCount <= 6
-      ? "grid-cols-2 lg:grid-cols-3"
-      : "grid-cols-2 lg:grid-cols-4";
+        ? "grid-cols-1 md:grid-cols-2"
+        : totalCount <= 4
+          ? "grid-cols-1 sm:grid-cols-2"
+          : totalCount <= 6
+            ? "grid-cols-2 lg:grid-cols-3"
+            : "grid-cols-2 lg:grid-cols-4";
 
   return (
     <div className={`grid ${gridCols} gap-3 w-full h-full auto-rows-fr`}>
@@ -384,6 +387,7 @@ export function VideoGrid({
           key={item.socketId}
           {...item}
           pauseVideoWhenIdle={pauseVideoWhenIdle}
+          speakerId={speakerId}
           onToggleEnlarge={onToggleEnlarge}
           onToggleHide={onToggleHide}
         />

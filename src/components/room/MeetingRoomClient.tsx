@@ -19,10 +19,19 @@ import { CollaborativeWhiteboard } from "@/components/tools/CollaborativeWhitebo
 import { TableTennisGame } from "@/components/games/TableTennisGame";
 import { BadmintonGame } from "@/components/games/BadmintonGame";
 import { MeetMasterDrawer } from "@/components/ai/MeetMasterDrawer";
+import { createInitialBadminton, createInitialTableTennis } from "@/lib/gameDefaults";
 import {
-  createInitialBadminton,
-  createInitialTableTennis,
-} from "@/lib/gameDefaults";
+  acquireAudioTrackWithFallback,
+  acquireVideoTrackWithFallback,
+  loadSavedDevicePrefs,
+  playSpeakerTestChime,
+  PREF_CAM_KEY,
+  PREF_MIC_KEY,
+  PREF_SPEAKER_KEY,
+  saveDevicePref,
+  useMediaDevices,
+  useMicLevel,
+} from "@/hooks/useMediaDevices";
 import type {
   BadmintonState,
   ChatMessagePayload,
@@ -158,6 +167,23 @@ export function MeetingRoomClient({
   const initialCamRef = useRef(true);
   const [localDisplayStream, setLocalDisplayStream] = useState<MediaStream | null>(null);
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
+
+  const initialPrefs = useRef(loadSavedDevicePrefs());
+  const [selectedMicId, setSelectedMicId] = useState(initialPrefs.current.micId);
+  const [selectedCamId, setSelectedCamId] = useState(initialPrefs.current.camId);
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState(
+    initialPrefs.current.speakerId
+  );
+
+  const {
+    microphones,
+    speakers,
+    cameras,
+    refreshing: devicesRefreshing,
+    sinkSupported,
+    refreshDevices,
+  } = useMediaDevices();
+  const micLevel = useMicLevel(localDisplayStream, joined && micOn);
 
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
@@ -599,11 +625,136 @@ export function MeetingRoomClient({
     localStreamRef.current = result.stream;
     initialMicRef.current = result.micOn;
     initialCamRef.current = result.camOn;
+    setSelectedMicId(result.audioDeviceId);
+    setSelectedCamId(result.videoDeviceId);
+    setSelectedSpeakerId(result.speakerDeviceId);
     setLocalDisplayStream(result.stream);
     setMicOn(result.micOn);
     setCamOn(result.camOn);
     setJoined(true);
+    void refreshDevices();
   };
+
+  const replaceAudioTrackForPeers = useCallback(
+    async (newTrack: MediaStreamTrack | null, targetStream: MediaStream) => {
+      const socket = getSocket();
+      for (const [peerSocketId, pc] of pcsRef.current.entries()) {
+        const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
+        if (audioSender) {
+          await audioSender.replaceTrack(newTrack).catch(() => {});
+        } else if (newTrack) {
+          pc.addTrack(newTrack, targetStream);
+          const offer = await pc.createOffer().catch(() => null);
+          if (offer) {
+            await pc.setLocalDescription(offer);
+            socket.emit("webrtc:offer", {
+              targetSocketId: peerSocketId,
+              sdp: pc.localDescription,
+            });
+          }
+        }
+      }
+    },
+    []
+  );
+
+  const handleSwitchMic = useCallback(
+    async (newMicId: string) => {
+      // Stop existing audio tracks FIRST to release Windows Bluetooth Hands-Free lock
+      const prevStream = localStreamRef.current;
+      prevStream?.getAudioTracks().forEach((t) => {
+        t.stop();
+        prevStream.removeTrack(t);
+      });
+
+      const res = await acquireAudioTrackWithFallback(newMicId || undefined);
+      await refreshDevices();
+
+      if (res.fallbackReason) {
+        addToast({
+          type: "info",
+          title: "Microphone fallback active",
+          description: res.fallbackReason,
+        });
+      }
+
+      if (!res.track) {
+        setSelectedMicId("");
+        return;
+      }
+
+      res.track.enabled = micOn;
+      const existingVideoTracks = prevStream?.getVideoTracks() ?? [];
+      const updatedStream = new MediaStream([res.track, ...existingVideoTracks]);
+      localStreamRef.current = updatedStream;
+      setLocalDisplayStream(updatedStream);
+
+      const finalId = newMicId || res.usedDeviceId;
+      setSelectedMicId(finalId);
+      saveDevicePref(PREF_MIC_KEY, finalId);
+
+      await replaceAudioTrackForPeers(res.track, updatedStream);
+      if (!micOn) {
+        setMicOn(true);
+        res.track.enabled = true;
+        getSocket().emit("media:toggle", { roomCode, micOn: true });
+      }
+    },
+    [micOn, roomCode, addToast, refreshDevices, replaceAudioTrackForPeers]
+  );
+
+  const handleSwitchCam = useCallback(
+    async (newCamId: string) => {
+      const prevStream = localStreamRef.current;
+      prevStream?.getVideoTracks().forEach((t) => {
+        t.stop();
+        prevStream.removeTrack(t);
+      });
+
+      const res = await acquireVideoTrackWithFallback(newCamId || undefined);
+      await refreshDevices();
+      if (!res.track) {
+        addToast({ type: "error", title: "Could not switch camera" });
+        return;
+      }
+
+      res.track.enabled = camOn;
+      const existingAudioTracks = prevStream?.getAudioTracks() ?? [];
+      const updatedStream = new MediaStream([...existingAudioTracks, res.track]);
+      localStreamRef.current = updatedStream;
+      setLocalDisplayStream(updatedStream);
+
+      const finalId = newCamId || res.usedDeviceId;
+      setSelectedCamId(finalId);
+      saveDevicePref(PREF_CAM_KEY, finalId);
+
+      if (!screenSharing) {
+        const socket = getSocket();
+        for (const [peerSocketId, pc] of pcsRef.current.entries()) {
+          const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
+          if (videoSender) {
+            await videoSender.replaceTrack(res.track).catch(() => {});
+          } else {
+            pc.addTrack(res.track, updatedStream);
+            const offer = await pc.createOffer().catch(() => null);
+            if (offer) {
+              await pc.setLocalDescription(offer);
+              socket.emit("webrtc:offer", {
+                targetSocketId: peerSocketId,
+                sdp: pc.localDescription,
+              });
+            }
+          }
+        }
+      }
+    },
+    [camOn, screenSharing, addToast, refreshDevices]
+  );
+
+  const handleSwitchSpeaker = useCallback((newSpeakerId: string) => {
+    setSelectedSpeakerId(newSpeakerId);
+    saveDevicePref(PREF_SPEAKER_KEY, newSpeakerId);
+  }, []);
 
   const handleToggleMic = useCallback(() => {
     const stream = localStreamRef.current;
@@ -987,6 +1138,7 @@ export function MeetingRoomClient({
                   explicitParticipants={visibleParticipants}
                   layout="strip"
                   pauseVideoWhenIdle={pauseRemoteIdleVideo}
+                  speakerId={selectedSpeakerId}
                   onToggleEnlarge={handleToggleEnlarge}
                   onToggleHide={handleToggleHideParticipant}
                 />
@@ -1000,6 +1152,7 @@ export function MeetingRoomClient({
                   explicitParticipants={leftParticipants}
                   layout="column"
                   pauseVideoWhenIdle={pauseRemoteIdleVideo}
+                  speakerId={selectedSpeakerId}
                   onToggleEnlarge={handleToggleEnlarge}
                   onToggleHide={handleToggleHideParticipant}
                 />
@@ -1026,6 +1179,7 @@ export function MeetingRoomClient({
                     <VideoTile
                       {...enlargedParticipant}
                       enlarged
+                      speakerId={selectedSpeakerId}
                       onToggleEnlarge={handleToggleEnlarge}
                     />
                   </div>
@@ -1171,6 +1325,7 @@ export function MeetingRoomClient({
                   explicitParticipants={rightParticipants}
                   layout="column"
                   pauseVideoWhenIdle={pauseRemoteIdleVideo}
+                  speakerId={selectedSpeakerId}
                   onToggleEnlarge={handleToggleEnlarge}
                   onToggleHide={handleToggleHideParticipant}
                 />
@@ -1183,6 +1338,7 @@ export function MeetingRoomClient({
               <VideoGrid
                 explicitParticipants={visibleParticipants}
                 layout="grid"
+                speakerId={selectedSpeakerId}
                 onToggleEnlarge={handleToggleEnlarge}
                 onToggleHide={handleToggleHideParticipant}
               />
@@ -1279,6 +1435,20 @@ export function MeetingRoomClient({
         pomodoroOpen={stageMode === "pomodoro"}
         genericTimerOpen={stageMode === "generic-timer"}
         peerCount={1 + peers.length}
+        microphones={microphones}
+        speakers={speakers}
+        cameras={cameras}
+        selectedMicId={selectedMicId}
+        selectedCamId={selectedCamId}
+        selectedSpeakerId={selectedSpeakerId}
+        sinkSupported={sinkSupported}
+        devicesRefreshing={devicesRefreshing}
+        micLevel={micLevel}
+        onSelectMic={(id) => void handleSwitchMic(id)}
+        onSelectCam={(id) => void handleSwitchCam(id)}
+        onSelectSpeaker={handleSwitchSpeaker}
+        onRefreshDevices={() => void refreshDevices()}
+        onTestSpeaker={() => void playSpeakerTestChime(selectedSpeakerId || undefined)}
         onToggleMic={handleToggleMic}
         onToggleCam={handleToggleCam}
         onToggleScreen={handleToggleScreen}

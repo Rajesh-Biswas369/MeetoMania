@@ -9,14 +9,24 @@ import Link from "next/link";
 
 export default async function RoomPage(context: {
   params: Promise<{ roomCode: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const { roomCode } = await context.params;
+  const resolvedSearchParams = await context.searchParams;
+  const normalized = roomCode.trim().toLowerCase();
+
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(resolvedSearchParams ?? {})) {
+    if (typeof v === "string") qs.append(k, v);
+    else if (Array.isArray(v)) v.forEach((item) => qs.append(k, item));
+  }
+  const queryStr = qs.toString();
+  const targetPath = `/room/${encodeURIComponent(normalized)}${queryStr ? `?${queryStr}` : ""}`;
+
   const session = await getServerSession(authOptions);
   if (!session) {
-    redirect("/login");
+    redirect(`/login?callbackUrl=${encodeURIComponent(targetPath)}`);
   }
-
-  const { roomCode } = await context.params;
-  const normalized = roomCode.trim().toLowerCase();
 
   let title = "Study Session";
   let subject = "";

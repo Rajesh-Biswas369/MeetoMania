@@ -24,7 +24,11 @@ import {
   Users,
   PhoneOff,
   Clock,
+  SlidersHorizontal,
+  RefreshCw,
+  Volume2,
 } from "lucide-react";
+import type { MediaDeviceOption } from "@/hooks/useMediaDevices";
 
 interface ControlsDockProps {
   micOn: boolean;
@@ -38,6 +42,20 @@ interface ControlsDockProps {
   pomodoroOpen: boolean;
   genericTimerOpen: boolean;
   peerCount: number;
+  microphones: MediaDeviceOption[];
+  speakers: MediaDeviceOption[];
+  cameras: MediaDeviceOption[];
+  selectedMicId: string;
+  selectedCamId: string;
+  selectedSpeakerId: string;
+  sinkSupported: boolean;
+  devicesRefreshing: boolean;
+  micLevel: number;
+  onSelectMic: (deviceId: string) => void;
+  onSelectCam: (deviceId: string) => void;
+  onSelectSpeaker: (deviceId: string) => void;
+  onRefreshDevices: () => void;
+  onTestSpeaker: () => void;
   onToggleMic: () => void;
   onToggleCam: () => void;
   onToggleScreen: () => void;
@@ -64,6 +82,20 @@ export function ControlsDock({
   pomodoroOpen,
   genericTimerOpen,
   peerCount,
+  microphones,
+  speakers,
+  cameras,
+  selectedMicId,
+  selectedCamId,
+  selectedSpeakerId,
+  sinkSupported,
+  devicesRefreshing,
+  micLevel,
+  onSelectMic,
+  onSelectCam,
+  onSelectSpeaker,
+  onRefreshDevices,
+  onTestSpeaker,
   onToggleMic,
   onToggleCam,
   onToggleScreen,
@@ -79,6 +111,7 @@ export function ControlsDock({
 }: ControlsDockProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
 
   return (
     <div className="relative z-30 flex items-center justify-center px-3 py-2.5 bg-[#070709]">
@@ -116,6 +149,128 @@ export function ControlsDock({
             {camOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
           </DockIcon>
         </DockItem>
+
+        {/* Audio & Video Device Settings Popover */}
+        <MorphingPopover
+          open={devicesOpen}
+          onOpenChange={(open) => {
+            setDevicesOpen(open);
+            if (open) {
+              setToolsOpen(false);
+              setGamesOpen(false);
+              onRefreshDevices();
+            }
+          }}
+        >
+          <MorphingPopoverTrigger
+            className={`inline-flex h-10 items-center justify-center gap-1.5 px-2.5 rounded-xl border text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EF233C]/60 ${
+              devicesOpen
+                ? "bg-[#F5F5F7] border-white text-[#070709]"
+                : "bg-[#1B1B21] border-white/[0.08] text-[#F5F5F7] hover:border-white/[0.2]"
+            }`}
+            title="Audio, Bluetooth & Camera Settings"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+          </MorphingPopoverTrigger>
+          <MorphingPopoverContent className="bottom-12 left-0 w-72 sm:w-80 p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#9E9EA9]">
+                Audio &amp; Video Devices
+              </span>
+              <button
+                type="button"
+                onClick={onRefreshDevices}
+                disabled={devicesRefreshing}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0E0E11] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9] hover:text-[#F5F5F7] disabled:opacity-50"
+                title="Refresh connected devices"
+                aria-label="Refresh Devices"
+              >
+                <RefreshCw className={`w-3 h-3 ${devicesRefreshing ? "animate-spin" : ""}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block font-mono text-[10px] text-[#9E9EA9]">
+                Microphone
+              </label>
+              <select
+                value={selectedMicId}
+                onChange={(e) => onSelectMic(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#EF233C]/45"
+              >
+                <option value="">Default Microphone</option>
+                {microphones.map((d, idx) => (
+                  <option key={d.deviceId || idx} value={d.deviceId}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center gap-2 pt-0.5">
+                <span className="font-mono text-[9px] text-[#5E5E69]">LEVEL</span>
+                <div className="flex-1 h-1.5 rounded-full bg-[#0E0E11] overflow-hidden border border-white/[0.05]">
+                  <div
+                    className="h-full transition-all duration-75 rounded-full bg-gradient-to-r from-[#EF233C] to-[#FACC15]"
+                    style={{ width: `${micOn ? micLevel : 0}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block font-mono text-[10px] text-[#9E9EA9]">
+                Speaker Output
+              </label>
+              <div className="flex items-center gap-1.5">
+                {sinkSupported ? (
+                  <select
+                    value={selectedSpeakerId}
+                    onChange={(e) => onSelectSpeaker(e.target.value)}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#EF233C]/45"
+                  >
+                    <option value="">System Default Speaker</option>
+                    {speakers.map((d, idx) => (
+                      <option key={d.deviceId || idx} value={d.deviceId}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.06] text-[11px] text-[#5E5E69] truncate">
+                    System Default Speaker
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={onTestSpeaker}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0E0E11] hover:bg-[#1B1B21] border border-white/[0.08] text-[11px] text-[#FACC15] shrink-0"
+                  title="Test selected speaker"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Test</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block font-mono text-[10px] text-[#9E9EA9]">
+                Camera
+              </label>
+              <select
+                value={selectedCamId}
+                onChange={(e) => onSelectCam(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none focus:border-[#EF233C]/45"
+              >
+                <option value="">Default Camera</option>
+                {cameras.map((d, idx) => (
+                  <option key={d.deviceId || idx} value={d.deviceId}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </MorphingPopoverContent>
+        </MorphingPopover>
 
         {/* Screen Share */}
         <DockItem
@@ -158,7 +313,10 @@ export function ControlsDock({
           open={toolsOpen}
           onOpenChange={(open) => {
             setToolsOpen(open);
-            if (open) setGamesOpen(false);
+            if (open) {
+              setGamesOpen(false);
+              setDevicesOpen(false);
+            }
           }}
         >
           <MorphingPopoverTrigger
@@ -226,7 +384,10 @@ export function ControlsDock({
           open={gamesOpen}
           onOpenChange={(open) => {
             setGamesOpen(open);
-            if (open) setToolsOpen(false);
+            if (open) {
+              setToolsOpen(false);
+              setDevicesOpen(false);
+            }
           }}
         >
           <MorphingPopoverTrigger
