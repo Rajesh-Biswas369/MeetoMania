@@ -70,7 +70,7 @@ export function CircularTimerRing({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke={showIndicator ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.12)"}
+          stroke={showIndicator ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.14)"}
           strokeWidth={strokeWidth}
         />
 
@@ -90,20 +90,20 @@ export function CircularTimerRing({
 
         {/* Circumference Indicator Knob (always visible along the ring) */}
         {showIndicator && (
-          <g style={{ transition: "transform 0.35s ease-out" }}>
+          <g>
             <circle
               cx={indicatorX}
               cy={indicatorY}
-              r={strokeWidth * 1.35}
-              fill={variant === "break" ? "rgba(250, 204, 21, 0.28)" : "rgba(239, 35, 60, 0.32)"}
+              r={strokeWidth * 1.45}
+              fill={variant === "break" ? "rgba(250, 204, 21, 0.34)" : "rgba(239, 35, 60, 0.38)"}
             />
             <circle
               cx={indicatorX}
               cy={indicatorY}
-              r={strokeWidth * 0.78}
+              r={strokeWidth * 0.85}
               fill={accentColor}
               stroke="#FFFFFF"
-              strokeWidth={1.5}
+              strokeWidth={1.75}
             />
           </g>
         )}

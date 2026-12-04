@@ -78,6 +78,7 @@ export function StageTimerCast({
   );
 
   const [showConfig, setShowConfig] = useState(false);
+  const [showGenericConfig, setShowGenericConfig] = useState(false);
   const [goalInput, setGoalInput] = useState("");
   const [workMin, setWorkMin] = useState(pomodoro.workMinutes);
   const [shortMin, setShortMin] = useState(pomodoro.shortBreakMinutes);
@@ -253,10 +254,10 @@ export function StageTimerCast({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 divide-x divide-white/[0.18] min-h-[116px] max-h-44 overflow-y-auto">
+        <div className="grid grid-cols-2 divide-x divide-white/[0.18] min-h-[84px] max-h-36 overflow-y-auto">
           <div className="p-2 space-y-1.5 min-w-0">
             {myGoals.length === 0 ? (
-              <p className="text-[11px] text-[#5E5E69] text-center py-6">
+              <p className="text-[11px] text-[#5E5E69] text-center py-4">
                 No personal goals yet
               </p>
             ) : (
@@ -265,7 +266,7 @@ export function StageTimerCast({
           </div>
           <div className="p-2 space-y-1.5 min-w-0">
             {otherGoals.length === 0 ? (
-              <p className="text-[11px] text-[#5E5E69] text-center py-6">
+              <p className="text-[11px] text-[#5E5E69] text-center py-4">
                 Waiting for peer goals
               </p>
             ) : (
@@ -341,8 +342,8 @@ export function StageTimerCast({
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 sm:px-6">
-          <div className="w-full min-h-full flex flex-col items-center justify-center gap-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 sm:px-6 flex flex-col items-center">
+          <div className="my-auto w-full flex flex-col items-center gap-4">
             {/* Animated Phase Switcher */}
             <div className="inline-flex shrink-0 p-1 rounded-xl bg-[#141418] border border-white/[0.08]">
               <AnimatedBackground
@@ -382,14 +383,14 @@ export function StageTimerCast({
             <div className="flex flex-col items-center shrink-0">
               <CircularTimerRing
                 progress={progressPct}
-                size={212}
+                size={196}
                 strokeWidth={7}
                 variant={isBreak ? "break" : "focus"}
               >
                 <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#9E9EA9] mb-1">
                   {pomodoro.phase === "work" ? "Focus" : "Break"}
                 </span>
-                <div className="font-mono tabular-nums leading-none tracking-tight text-4xl sm:text-5xl font-extrabold text-white flex items-center justify-center select-none">
+                <div className="font-mono tabular-nums leading-none tracking-tight text-4xl font-extrabold text-white flex items-center justify-center select-none">
                   <span>{String(mins).padStart(2, "0")}</span>
                   <span className="mx-1.5 text-[#9E9EA9]">:</span>
                   <span>{String(secs).padStart(2, "0")}</span>
@@ -399,7 +400,7 @@ export function StageTimerCast({
                 </span>
               </CircularTimerRing>
 
-              <div className="mt-4 flex items-center justify-center gap-2.5">
+              <div className="mt-3.5 flex items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={pomodoro.isRunning ? onPomodoroPause : onPomodoroStart}
@@ -541,8 +542,8 @@ export function StageTimerCast({
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 sm:px-6">
-        <div className="w-full min-h-full flex flex-col items-center justify-center gap-5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 sm:px-6 flex flex-col items-center">
+        <div className="my-auto w-full flex flex-col items-center gap-4">
           <div className="inline-flex shrink-0 p-1 rounded-xl bg-[#141418] border border-white/[0.08]">
             <AnimatedBackground
               defaultValue={genericTimer.mode}
@@ -551,6 +552,7 @@ export function StageTimerCast({
                   onGenericConfigure("countdown", genericTimer.durationMs);
                 } else if (val === "stopwatch") {
                   onGenericConfigure("stopwatch");
+                  setShowGenericConfig(false);
                 }
               }}
               className="bg-fiery"
@@ -575,14 +577,14 @@ export function StageTimerCast({
           <div className="flex flex-col items-center shrink-0">
             <CircularTimerRing
               progress={progressPct}
-              size={224}
+              size={208}
               strokeWidth={7}
               variant="focus"
             >
-              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#9E9EA9] mb-1.5">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#9E9EA9] mb-1">
                 {genericTimer.mode === "countdown" ? "Remaining" : "Elapsed"}
               </span>
-              <div className="font-mono tabular-nums leading-none tracking-tight text-3xl sm:text-4xl font-extrabold text-white flex items-center justify-center select-none">
+              <div className="font-mono tabular-nums leading-none tracking-tight text-2xl sm:text-3xl font-extrabold text-white flex items-center justify-center select-none">
                 <span>{String(genH).padStart(2, "0")}</span>
                 <span className="mx-1 text-[#9E9EA9]">:</span>
                 <span>{String(genM).padStart(2, "0")}</span>
@@ -596,99 +598,118 @@ export function StageTimerCast({
               )}
             </CircularTimerRing>
 
-            <div className="mt-4 flex items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={genericTimer.isRunning ? onGenericPause : onGenericStart}
-              className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                genericTimer.isRunning
-                  ? "bg-[#1B1B21] border border-white/[0.14] text-[#F5F5F7]"
-                  : "bg-fiery text-white"
-              }`}
-            >
-              {genericTimer.isRunning ? (
-                <>
-                  <Pause className="w-4 h-4" /> Pause
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4" /> Start
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onGenericReset}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#141418] border border-white/[0.08] hover:border-white/[0.16] text-xs font-medium text-[#9E9EA9] hover:text-[#F5F5F7]"
-            >
-              <RotateCcw className="w-3.5 h-3.5" /> Reset
-            </button>
-          </div>
-        </div>
-
-        {genericTimer.mode === "countdown" && (
-          <div className="w-full max-w-md space-y-3 pt-4 border-t border-white/[0.06]">
-            <div className="grid grid-cols-4 gap-2">
-              {[5, 10, 30, 60].map((mins) => (
-                <button
-                  key={mins}
-                  type="button"
-                  onClick={() => onGenericConfigure("countdown", mins * 60 * 1000)}
-                  className="py-2 rounded-xl bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-xs text-[#F5F5F7] transition-colors"
-                >
-                  {mins}m
-                </button>
-              ))}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const totalMs = (customH * 3600 + customM * 60 + customS) * 1000;
-                if (totalMs > 0) {
-                  onGenericConfigure("countdown", totalMs);
-                }
-              }}
-              className="flex items-center gap-2 text-xs"
-            >
-              <input
-                type="number"
-                min={0}
-                max={23}
-                value={customH}
-                onChange={(e) => setCustomH(Number(e.target.value))}
-                className="w-16 px-2 py-2 rounded-xl bg-[#141418] border border-white/[0.08] font-mono text-center text-[#F5F5F7]"
-                aria-label="Hours"
-              />
-              <span className="font-mono text-[#5E5E69]">:</span>
-              <input
-                type="number"
-                min={0}
-                max={59}
-                value={customM}
-                onChange={(e) => setCustomM(Number(e.target.value))}
-                className="w-16 px-2 py-2 rounded-xl bg-[#141418] border border-white/[0.08] font-mono text-center text-[#F5F5F7]"
-                aria-label="Minutes"
-              />
-              <span className="font-mono text-[#5E5E69]">:</span>
-              <input
-                type="number"
-                min={0}
-                max={59}
-                value={customS}
-                onChange={(e) => setCustomS(Number(e.target.value))}
-                className="w-16 px-2 py-2 rounded-xl bg-[#141418] border border-white/[0.08] font-mono text-center text-[#F5F5F7]"
-                aria-label="Seconds"
-              />
+            <div className="mt-3.5 flex items-center justify-center gap-2.5">
               <button
-                type="submit"
-                className="flex-1 py-2 rounded-xl bg-[#1B1B21] hover:bg-[#24242C] border border-white/[0.1] text-xs font-semibold text-[#F5F5F7]"
+                type="button"
+                onClick={genericTimer.isRunning ? onGenericPause : onGenericStart}
+                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                  genericTimer.isRunning
+                    ? "bg-[#1B1B21] border border-white/[0.14] text-[#F5F5F7]"
+                    : "bg-fiery text-white"
+                }`}
               >
-                Cast Custom
+                {genericTimer.isRunning ? (
+                  <>
+                    <Pause className="w-4 h-4" /> Pause
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4" /> Start
+                  </>
+                )}
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={onGenericReset}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#141418] border border-white/[0.08] hover:border-white/[0.16] text-xs font-medium text-[#9E9EA9] hover:text-[#F5F5F7]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reset
+              </button>
+              {genericTimer.mode === "countdown" && (
+                <button
+                  type="button"
+                  onClick={() => setShowGenericConfig((v) => !v)}
+                  className={`p-2.5 rounded-xl border transition-colors ${
+                    showGenericConfig
+                      ? "bg-[#1B1B21] border-[#EF233C]/50 text-[#F5F5F7]"
+                      : "bg-[#141418] border-white/[0.08] hover:border-white/[0.16] text-[#9E9EA9] hover:text-[#F5F5F7]"
+                  }`}
+                  title="Timer Duration Settings"
+                  aria-label="Toggle Timer Duration Settings"
+                >
+                  <Settings2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
-        )}
+
+          {genericTimer.mode === "countdown" && showGenericConfig && (
+            <div className="w-full max-w-md space-y-3 p-4 rounded-xl bg-[#141418] border border-white/[0.08]">
+              <div className="grid grid-cols-4 gap-2">
+                {[5, 10, 30, 60].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => {
+                      onGenericConfigure("countdown", mins * 60 * 1000);
+                      setShowGenericConfig(false);
+                    }}
+                    className="py-2 rounded-xl bg-[#0E0E11] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-xs text-[#F5F5F7] transition-colors"
+                  >
+                    {mins}m
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const totalMs = (customH * 3600 + customM * 60 + customS) * 1000;
+                  if (totalMs > 0) {
+                    onGenericConfigure("countdown", totalMs);
+                    setShowGenericConfig(false);
+                  }
+                }}
+                className="flex items-center gap-2 text-xs"
+              >
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={customH}
+                  onChange={(e) => setCustomH(Number(e.target.value))}
+                  className="w-16 px-2 py-2 rounded-xl bg-[#0E0E11] border border-white/[0.08] font-mono text-center text-[#F5F5F7]"
+                  aria-label="Hours"
+                />
+                <span className="font-mono text-[#5E5E69]">:</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  value={customM}
+                  onChange={(e) => setCustomM(Number(e.target.value))}
+                  className="w-16 px-2 py-2 rounded-xl bg-[#0E0E11] border border-white/[0.08] font-mono text-center text-[#F5F5F7]"
+                  aria-label="Minutes"
+                />
+                <span className="font-mono text-[#5E5E69]">:</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  value={customS}
+                  onChange={(e) => setCustomS(Number(e.target.value))}
+                  className="w-16 px-2 py-2 rounded-xl bg-[#0E0E11] border border-white/[0.08] font-mono text-center text-[#F5F5F7]"
+                  aria-label="Seconds"
+                />
+                <button
+                  type="submit"
+                  className="flex-1 py-2 rounded-xl bg-fiery text-xs font-semibold text-white"
+                >
+                  Cast Custom
+                </button>
+              </form>
+            </div>
+          )}
 
         {sharedGoalsDifferenceSection}
         </div>
