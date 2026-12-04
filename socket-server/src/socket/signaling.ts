@@ -178,6 +178,15 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
   socket.on("stage:set", (payload: { roomCode: string; stageMode: StageMode }) => {
     const room = getRoom(payload.roomCode);
     if (!room) return;
+    if (room.stageMode === "whiteboard" && payload.stageMode !== "whiteboard") {
+      const peer = room.peers.get(socket.id);
+      const mateId = (peer?.mateId || (socket.data.mateId as string) || "").toUpperCase();
+      const canCloseWb =
+        Boolean(mateId) &&
+        ((room.hostMateId && mateId === room.hostMateId.toUpperCase()) ||
+          room.whiteboardWriters.has(mateId));
+      if (!canCloseWb) return;
+    }
     room.stageMode = payload.stageMode;
     io.to(`room:${room.roomCode}`).emit("room:stage-changed", {
       stageMode: room.stageMode,

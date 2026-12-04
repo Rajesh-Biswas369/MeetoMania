@@ -1748,14 +1748,16 @@ export function CollaborativeWhiteboard({
             Analyze Board with Meet Master
           </button>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-            title="Close Whiteboard"
-            aria-label="Close Whiteboard"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {canWrite && (
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+              title="Close Whiteboard"
+              aria-label="Close Whiteboard"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
