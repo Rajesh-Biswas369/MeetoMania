@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: meet-o-mania-socket
+    runtime: node
+    plan: free
+    rootDir: socket-server
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SOCKET_INTERNAL_SECRET
+        sync: false

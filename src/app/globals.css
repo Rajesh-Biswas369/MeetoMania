@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import "katex/dist/katex.min.css";
+
+:root {
+  color-scheme: dark;
+  --mm-void: #070709;
+  --mm-surface: #0e0e11;
+  --mm-elevated: #141418;
+  --mm-interactive: #1b1b21;
+  --mm-border: rgba(255, 255, 255, 0.08);
+  --mm-border-hover: rgba(255, 255, 255, 0.16);
+  --mm-border-focus: rgba(239, 35, 60, 0.45);
+  --mm-ink: #f5f5f7;
+  --mm-ash: #9e9ea9;
+  --mm-muted: #5e5e69;
+  --mm-ember: #ef233c;
+  --mm-molten: #ff4518;
+  --mm-gold: #facc15;
+  --mm-gold-amber: #f59e0b;
+}
+
+body {
+  background-color: var(--mm-void);
+  color: var(--mm-ink);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom matte charcoal scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(239, 35, 60, 0.55);
+}
+
+/* Studio elevated surface */
+.studio-surface {
+  background-color: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.studio-glass {
+  background: rgba(14, 14, 17, 0.9);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Signature fiery gradient */
+.bg-fiery {
+  background: linear-gradient(135deg, #ff4518 0%, #ef233c 55%, #dc2626 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.bg-fiery:hover {
+  background: linear-gradient(135deg, #ff562c 0%, #ef233c 55%, #b91c1c 100%);
+}
+
+/* Dual-ember atmospheric hero & login glow (Red upper-left + Gold upper-right) */
+.hero-atmosphere {
+  background-image:
+    radial-gradient(50% 45% at 22% 0%, rgba(220, 38, 38, 0.14) 0%, transparent 65%),
+    radial-gradient(45% 40% at 78% 0%, rgba(250, 204, 21, 0.08) 0%, transparent 65%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+}
+
+/* KaTeX dark mode polish */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5rem 0;
+}
