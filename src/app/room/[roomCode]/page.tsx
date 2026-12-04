@@ -39,24 +39,27 @@ export default async function RoomPage(context: {
 
   let title = "Study Session";
   let subject = "";
+  let hostMateId = "";
   let notFound = false;
 
   try {
     await connectDB();
     const meeting = await Meeting.findOne({ roomCode: normalized })
-      .select("title subject isActive")
+      .select("title subject isActive hostMateId")
       .lean();
     if (!meeting) {
       notFound = true;
     } else {
       title = meeting.title || "Study Session";
       subject = meeting.subject || "";
+      hostMateId = meeting.hostMateId || "";
     }
   } catch {
     const fallback = getFallbackMeeting(normalized);
     if (fallback) {
       title = fallback.title || "Study Session";
       subject = fallback.subject || "";
+      hostMateId = fallback.hostMateId || "";
     }
     notFound = false;
   }
@@ -85,6 +88,7 @@ export default async function RoomPage(context: {
       roomCode={normalized}
       initialTitle={title}
       initialSubject={subject}
+      initialHostMateId={hostMateId}
     />
   );
 }

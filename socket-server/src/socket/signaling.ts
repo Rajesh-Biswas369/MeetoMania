@@ -30,6 +30,9 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
           await connectDB();
           const meeting = await Meeting.findOne({ roomCode }).lean();
           if (meeting) {
+            if (meeting.hostMateId) {
+              room.hostMateId = meeting.hostMateId.toUpperCase();
+            }
             chatHistory = (meeting.chatHistory ?? []).slice(-100);
             if (wasEmpty) {
               if (Array.isArray(meeting.studyGoals) && meeting.studyGoals.length > 0) {
@@ -77,6 +80,9 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
 
         const existingPeers = Array.from(room.peers.values());
         room.peers.set(socket.id, peer);
+        if (!room.hostMateId) {
+          room.hostMateId = peer.mateId;
+        }
         socket.data.roomCode = roomCode;
         socket.data.mateId = peer.mateId;
         socket.join(`room:${roomCode}`);
@@ -84,6 +90,9 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
         socket.emit("room:joined", {
           roomCode,
           selfSocketId: socket.id,
+          hostMateId: room.hostMateId,
+          whiteboardWriters: Array.from(room.whiteboardWriters),
+          whiteboardRequests: Array.from(room.whiteboardWriteRequests.values()),
           peers: existingPeers,
           stageMode: room.stageMode,
           pomodoro: room.pomodoro,
@@ -233,6 +242,18 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
     if (peer) {
       room.peers.delete(socket.id);
       socket.leave(`room:${room.roomCode}`);
+
+      const stillConnected = Array.from(room.peers.values()).some(
+        (p) => p.mateId === peer.mateId
+      );
+      if (!stillConnected && room.whiteboardWriteRequests.has(peer.mateId)) {
+        room.whiteboardWriteRequests.delete(peer.mateId);
+        io.to(`room:${room.roomCode}`).emit("whiteboard:permissions", {
+          hostMateId: room.hostMateId,
+          writers: Array.from(room.whiteboardWriters),
+          requests: Array.from(room.whiteboardWriteRequests.values()),
+        });
+      }
 
       socket.to(`room:${room.roomCode}`).emit("room:peer-left", {
         socketId: socket.id,

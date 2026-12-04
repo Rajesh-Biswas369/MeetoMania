@@ -2,7 +2,40 @@ import type { Server, Socket } from "socket.io";
 import { connectDB } from "../lib/mongodb";
 import { Meeting } from "../models/Meeting";
 import { getRoom, type RoomRuntimeState } from "./roomStore";
-import type { WhiteboardBackground, WhiteboardStroke } from "../types/socket";
+import type {
+  WhiteboardBackground,
+  WhiteboardLiveUpdate,
+  WhiteboardPermissionsPayload,
+  WhiteboardStroke,
+} from "../types/socket";
+
+function getPeerMateId(room: RoomRuntimeState, socket: Socket): string {
+  const peer = room.peers.get(socket.id);
+  return (peer?.mateId || (socket.data.mateId as string) || "").toUpperCase();
+}
+
+function isHostSocket(room: RoomRuntimeState, socket: Socket): boolean {
+  const mateId = getPeerMateId(room, socket);
+  return Boolean(mateId && room.hostMateId && mateId === room.hostMateId.toUpperCase());
+}
+
+function canWriteWhiteboard(room: RoomRuntimeState, socket: Socket): boolean {
+  const mateId = getPeerMateId(room, socket);
+  if (!mateId) return false;
+  return (
+    (room.hostMateId && mateId === room.hostMateId.toUpperCase()) ||
+    room.whiteboardWriters.has(mateId)
+  );
+}
+
+function emitPermissions(io: Server, room: RoomRuntimeState): void {
+  const payload: WhiteboardPermissionsPayload = {
+    hostMateId: room.hostMateId,
+    writers: Array.from(room.whiteboardWriters),
+    requests: Array.from(room.whiteboardWriteRequests.values()),
+  };
+  io.to(`room:${room.roomCode}`).emit("whiteboard:permissions", payload);
+}
 
 function scheduleWhiteboardPersist(room: RoomRuntimeState): void {
   if (room.whiteboardPersistTimeout) {
@@ -32,10 +65,21 @@ function emitHydrate(io: Server, room: RoomRuntimeState): void {
 
 export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
   socket.on(
+    "whiteboard:stroke-live",
+    (payload: { roomCode: string; live: WhiteboardLiveUpdate }) => {
+      const room = getRoom(payload.roomCode);
+      if (!room || !payload.live) return;
+      if (!canWriteWhiteboard(room, socket)) return;
+      socket.to(`room:${room.roomCode}`).emit("whiteboard:stroke-live", payload.live);
+    }
+  );
+
+  socket.on(
     "whiteboard:stroke",
     (payload: { roomCode: string; stroke: WhiteboardStroke }) => {
       const room = getRoom(payload.roomCode);
       if (!room || !payload.stroke) return;
+      if (!canWriteWhiteboard(room, socket)) return;
       const stroke: WhiteboardStroke = {
         ...payload.stroke,
         pageId: payload.stroke.pageId || room.whiteboardPages[0]?.id || "page-1",
@@ -52,6 +96,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
     (payload: { roomCode: string; stroke: WhiteboardStroke }) => {
       const room = getRoom(payload.roomCode);
       if (!room || !payload.stroke?.id) return;
+      if (!canWriteWhiteboard(room, socket)) return;
       const updated: WhiteboardStroke = {
         ...payload.stroke,
         pageId: payload.stroke.pageId || room.whiteboardPages[0]?.id || "page-1",
@@ -72,6 +117,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
     (payload: { roomCode: string; strokeId: string }) => {
       const room = getRoom(payload.roomCode);
       if (!room || !payload.strokeId) return;
+      if (!canWriteWhiteboard(room, socket)) return;
       const idx = room.whiteboardStrokes.findIndex((s) => s.id === payload.strokeId);
       if (idx >= 0) {
         const [removed] = room.whiteboardStrokes.splice(idx, 1);
@@ -89,6 +135,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
   socket.on("whiteboard:undo", (payload: { roomCode: string; pageId?: string }) => {
     const room = getRoom(payload.roomCode);
     if (!room || room.whiteboardStrokes.length === 0) return;
+    if (!canWriteWhiteboard(room, socket)) return;
 
     if (payload.pageId) {
       let idx = -1;
@@ -115,6 +162,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
   socket.on("whiteboard:redo", (payload: { roomCode: string; pageId?: string }) => {
     const room = getRoom(payload.roomCode);
     if (!room || room.whiteboardRedoStack.length === 0) return;
+    if (!canWriteWhiteboard(room, socket)) return;
 
     if (payload.pageId) {
       let idx = -1;
@@ -141,6 +189,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
   socket.on("whiteboard:clear", (payload: { roomCode: string; pageId?: string }) => {
     const room = getRoom(payload.roomCode);
     if (!room) return;
+    if (!canWriteWhiteboard(room, socket)) return;
 
     if (payload.pageId) {
       room.whiteboardStrokes = room.whiteboardStrokes.filter(
@@ -161,6 +210,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
   socket.on("whiteboard:page-add", (payload: { roomCode: string }) => {
     const room = getRoom(payload.roomCode);
     if (!room) return;
+    if (!canWriteWhiteboard(room, socket)) return;
     if (room.whiteboardPages.length >= 25) return;
 
     const newPage = {
@@ -176,6 +226,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
     (payload: { roomCode: string; pageId: string }) => {
       const room = getRoom(payload.roomCode);
       if (!room || room.whiteboardPages.length <= 1) return;
+      if (!canWriteWhiteboard(room, socket)) return;
 
       const exists = room.whiteboardPages.some((p) => p.id === payload.pageId);
       if (!exists) return;
@@ -201,10 +252,73 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
     (payload: { roomCode: string; background: WhiteboardBackground }) => {
       const room = getRoom(payload.roomCode);
       if (!room || !payload.background) return;
+      if (!canWriteWhiteboard(room, socket)) return;
       room.whiteboardBg = payload.background;
       io.to(`room:${room.roomCode}`).emit("whiteboard:bg", {
         background: room.whiteboardBg,
       });
     }
   );
+
+  socket.on("whiteboard:request-write", (payload: { roomCode: string }) => {
+    const room = getRoom(payload.roomCode);
+    const peer = room?.peers.get(socket.id);
+    if (!room || !peer) return;
+    const mateId = peer.mateId.toUpperCase();
+    if (mateId === room.hostMateId.toUpperCase() || room.whiteboardWriters.has(mateId)) {
+      return;
+    }
+    room.whiteboardWriteRequests.set(mateId, {
+      mateId,
+      name: peer.name,
+      requestedAt: new Date().toISOString(),
+    });
+    emitPermissions(io, room);
+  });
+
+  socket.on("whiteboard:cancel-request", (payload: { roomCode: string }) => {
+    const room = getRoom(payload.roomCode);
+    const peer = room?.peers.get(socket.id);
+    if (!room || !peer) return;
+    const mateId = peer.mateId.toUpperCase();
+    if (room.whiteboardWriteRequests.delete(mateId)) {
+      emitPermissions(io, room);
+    }
+  });
+
+  socket.on(
+    "whiteboard:grant-write",
+    (payload: { roomCode: string; targetMateId: string }) => {
+      const room = getRoom(payload.roomCode);
+      if (!room || !payload.targetMateId) return;
+      if (!isHostSocket(room, socket)) return;
+      const target = payload.targetMateId.trim().toUpperCase();
+      if (!target) return;
+      room.whiteboardWriters.add(target);
+      room.whiteboardWriteRequests.delete(target);
+      emitPermissions(io, room);
+    }
+  );
+
+  socket.on(
+    "whiteboard:revoke-write",
+    (payload: { roomCode: string; targetMateId: string }) => {
+      const room = getRoom(payload.roomCode);
+      if (!room || !payload.targetMateId) return;
+      if (!isHostSocket(room, socket)) return;
+      const target = payload.targetMateId.trim().toUpperCase();
+      if (!target) return;
+      room.whiteboardWriters.delete(target);
+      room.whiteboardWriteRequests.delete(target);
+      emitPermissions(io, room);
+    }
+  );
+
+  socket.on("whiteboard:revoke-all", (payload: { roomCode: string }) => {
+    const room = getRoom(payload.roomCode);
+    if (!room) return;
+    if (!isHostSocket(room, socket)) return;
+    room.whiteboardWriters.clear();
+    emitPermissions(io, room);
+  });
 }

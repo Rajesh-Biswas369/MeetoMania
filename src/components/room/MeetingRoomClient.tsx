@@ -38,8 +38,11 @@ import type {
   StageMode,
   StudyGoalItem,
   WhiteboardBackground,
+  WhiteboardLiveUpdate,
   WhiteboardPage,
+  WhiteboardPermissionsPayload,
   WhiteboardStroke,
+  WhiteboardWriteRequest,
 } from "@/types/socket";
 import { Eye, EyeOff, Maximize2, Minimize2, MonitorUp } from "lucide-react";
 
@@ -47,6 +50,7 @@ interface MeetingRoomClientProps {
   roomCode: string;
   initialTitle: string;
   initialSubject?: string;
+  initialHostMateId?: string;
 }
 
 function getIceServers(): RTCIceServer[] {
@@ -144,6 +148,7 @@ export function MeetingRoomClient({
   roomCode,
   initialTitle,
   initialSubject,
+  initialHostMateId = "",
 }: MeetingRoomClientProps) {
   const { data: session } = useSession();
   const router = useRouter();
@@ -228,12 +233,27 @@ export function MeetingRoomClient({
     { id: "page-1", title: "Page 1" },
   ]);
   const [wbStrokes, setWbStrokes] = useState<WhiteboardStroke[]>([]);
+  const [wbLiveStrokes, setWbLiveStrokes] = useState<Record<string, WhiteboardStroke>>({});
   const [wbBg, setWbBg] = useState<WhiteboardBackground>("chalkboard");
+  const [hostMateId, setHostMateId] = useState(initialHostMateId.toUpperCase());
+  const [wbWriters, setWbWriters] = useState<string[]>([]);
+  const [wbRequests, setWbRequests] = useState<WhiteboardWriteRequest[]>([]);
+  const prevWbWritersRef = useRef<string[]>([]);
+  const prevWbRequestsRef = useRef<WhiteboardWriteRequest[]>([]);
 
   const userName = session?.user?.name || "Student";
   const userMateId = session?.user?.mateId || "MEET00";
   const userAvatar = session?.user?.avatar || "";
   const userId = session?.user?.id || "";
+
+  const normalizedSelfMateId = userMateId.toUpperCase();
+  const isRoomHost = Boolean(
+    normalizedSelfMateId && hostMateId && normalizedSelfMateId === hostMateId.toUpperCase()
+  );
+  const canWriteWb = isRoomHost || wbWriters.includes(normalizedSelfMateId);
+  const hasPendingWbRequest = wbRequests.some(
+    (r) => r.mateId.toUpperCase() === normalizedSelfMateId
+  );
 
   const createPeerConnection = useCallback((targetSocketId: string) => {
     const existing = pcsRef.current.get(targetSocketId);
@@ -345,6 +365,9 @@ export function MeetingRoomClient({
     };
 
     const onRoomJoined = (data: {
+      hostMateId?: string;
+      whiteboardWriters?: string[];
+      whiteboardRequests?: WhiteboardWriteRequest[];
       peers: RoomPeer[];
       stageMode: StageMode;
       pomodoro: PomodoroState;
@@ -355,6 +378,16 @@ export function MeetingRoomClient({
       whiteboardStrokes: WhiteboardStroke[];
       whiteboardBg: WhiteboardBackground;
     }) => {
+      if (data.hostMateId) {
+        setHostMateId(data.hostMateId.toUpperCase());
+      }
+      const nextWriters = (data.whiteboardWriters ?? []).map((id) => id.toUpperCase());
+      const nextRequests = data.whiteboardRequests ?? [];
+      prevWbWritersRef.current = nextWriters;
+      prevWbRequestsRef.current = nextRequests;
+      setWbWriters(nextWriters);
+      setWbRequests(nextRequests);
+      setWbLiveStrokes({});
       setPeers(data.peers);
       setStageMode(data.stageMode);
       setPomodoro(data.pomodoro);
@@ -508,7 +541,75 @@ export function MeetingRoomClient({
 
     const onGoalsUpdated = (goals: StudyGoalItem[]) => setStudyGoals(goals);
 
+    const onWbStrokeLive = (live: WhiteboardLiveUpdate) => {
+      setWbLiveStrokes((prev) => {
+        if (live.action === "end") {
+          if (!prev[live.strokeId]) return prev;
+          const next = { ...prev };
+          delete next[live.strokeId];
+          return next;
+        }
+        if (live.action === "start") {
+          return {
+            ...prev,
+            [live.strokeId]: {
+              id: live.strokeId,
+              pageId: live.pageId,
+              tool: live.tool ?? "pen",
+              color: live.color ?? "#F5F5F7",
+              width: live.width ?? 4,
+              points: live.points ?? [],
+              start: live.start,
+              end: live.end,
+              authorMateId: live.authorMateId,
+            },
+          };
+        }
+        const existing = prev[live.strokeId];
+        if (!existing) {
+          return {
+            ...prev,
+            [live.strokeId]: {
+              id: live.strokeId,
+              pageId: live.pageId,
+              tool: live.tool ?? "pen",
+              color: live.color ?? "#F5F5F7",
+              width: live.width ?? 4,
+              points: live.points ?? [],
+              start: live.start,
+              end: live.end,
+              authorMateId: live.authorMateId,
+            },
+          };
+        }
+        if (live.action === "append" && live.points && live.points.length > 0) {
+          return {
+            ...prev,
+            [live.strokeId]: {
+              ...existing,
+              points: [...(existing.points ?? []), ...live.points],
+            },
+          };
+        }
+        if (live.action === "shape") {
+          return {
+            ...prev,
+            [live.strokeId]: {
+              ...existing,
+              end: live.end ?? existing.end,
+            },
+          };
+        }
+        return prev;
+      });
+    };
     const onWbStroke = (stroke: WhiteboardStroke) => {
+      setWbLiveStrokes((prev) => {
+        if (!prev[stroke.id]) return prev;
+        const next = { ...prev };
+        delete next[stroke.id];
+        return next;
+      });
       setWbStrokes((prev) => [...prev, stroke]);
     };
     const onWbStrokeUpdate = (stroke: WhiteboardStroke) => {
@@ -520,6 +621,12 @@ export function MeetingRoomClient({
       });
     };
     const onWbStrokeDelete = (data: { strokeId: string }) => {
+      setWbLiveStrokes((prev) => {
+        if (!prev[data.strokeId]) return prev;
+        const next = { ...prev };
+        delete next[data.strokeId];
+        return next;
+      });
       setWbStrokes((prev) => prev.filter((s) => s.id !== data.strokeId));
     };
     const onWbHydrate = (data: {
@@ -530,11 +637,55 @@ export function MeetingRoomClient({
       if (data.pages && data.pages.length > 0) {
         setWbPages(data.pages);
       }
+      setWbLiveStrokes({});
       setWbStrokes(data.strokes);
       setWbBg(data.background);
     };
     const onWbBg = (data: { background: WhiteboardBackground }) => {
       setWbBg(data.background);
+    };
+    const onWbPermissions = (data: WhiteboardPermissionsPayload) => {
+      const nextHost = (data.hostMateId || "").toUpperCase();
+      if (nextHost) setHostMateId(nextHost);
+
+      const nextWriters = (data.writers ?? []).map((id) => id.toUpperCase());
+      const nextRequests = data.requests ?? [];
+      const selfId = userMateId.toUpperCase();
+      const amHost = Boolean(selfId && nextHost && selfId === nextHost);
+
+      if (amHost) {
+        const prevIds = new Set(prevWbRequestsRef.current.map((r) => r.mateId.toUpperCase()));
+        for (const req of nextRequests) {
+          if (!prevIds.has(req.mateId.toUpperCase())) {
+            addToast({
+              type: "info",
+              title: `${req.name} requested Board write access`,
+              description: "Open Whiteboard controls to approve or deny.",
+            });
+          }
+        }
+      } else {
+        const wasWriter = prevWbWritersRef.current.includes(selfId);
+        const isNowWriter = nextWriters.includes(selfId);
+        if (!wasWriter && isNowWriter) {
+          addToast({
+            type: "success",
+            title: "Whiteboard Write Access Approved",
+            description: "You can now draw, type, and annotate on the board.",
+          });
+        } else if (wasWriter && !isNowWriter) {
+          addToast({
+            type: "info",
+            title: "Whiteboard Write Access Revoked",
+            description: "Board returned to view-only mode by the host.",
+          });
+        }
+      }
+
+      prevWbWritersRef.current = nextWriters;
+      prevWbRequestsRef.current = nextRequests;
+      setWbWriters(nextWriters);
+      setWbRequests(nextRequests);
     };
 
     socket.on("connect", onConnect);
@@ -552,11 +703,13 @@ export function MeetingRoomClient({
     socket.on("generic-timer:state", onGenericTimerState);
     socket.on("generic-timer:completed", onGenericTimerCompleted);
     socket.on("goals:updated", onGoalsUpdated);
+    socket.on("whiteboard:stroke-live", onWbStrokeLive);
     socket.on("whiteboard:stroke", onWbStroke);
     socket.on("whiteboard:stroke-update", onWbStrokeUpdate);
     socket.on("whiteboard:stroke-delete", onWbStrokeDelete);
     socket.on("whiteboard:hydrate", onWbHydrate);
     socket.on("whiteboard:bg", onWbBg);
+    socket.on("whiteboard:permissions", onWbPermissions);
 
     return () => {
       socket.emit("room:leave", { roomCode });
@@ -575,11 +728,13 @@ export function MeetingRoomClient({
       socket.off("generic-timer:state", onGenericTimerState);
       socket.off("generic-timer:completed", onGenericTimerCompleted);
       socket.off("goals:updated", onGoalsUpdated);
+      socket.off("whiteboard:stroke-live", onWbStrokeLive);
       socket.off("whiteboard:stroke", onWbStroke);
       socket.off("whiteboard:stroke-update", onWbStrokeUpdate);
       socket.off("whiteboard:stroke-delete", onWbStrokeDelete);
       socket.off("whiteboard:hydrate", onWbHydrate);
       socket.off("whiteboard:bg", onWbBg);
+      socket.off("whiteboard:permissions", onWbPermissions);
       stopAllMedia();
     };
   }, [
@@ -1306,13 +1461,26 @@ return (
                     roomTitle={initialTitle}
                     pages={wbPages}
                     strokes={wbStrokes}
+                    liveStrokes={Object.values(wbLiveStrokes)}
                     background={wbBg}
                     selfMateId={userMateId}
+                    hostMateId={hostMateId}
+                    isHost={isRoomHost}
+                    canWrite={canWriteWb}
+                    hasPendingRequest={hasPendingWbRequest}
+                    peers={peers.map((p) => ({ name: p.name, mateId: p.mateId }))}
+                    writers={wbWriters}
+                    writeRequests={wbRequests}
+                    onEmitLiveStroke={(live) =>
+                      getSocket().emit("whiteboard:stroke-live", { roomCode, live })
+                    }
                     onEmitStroke={(stroke) => {
+                      if (!canWriteWb) return;
                       setWbStrokes((prev) => [...prev, stroke]);
                       getSocket().emit("whiteboard:stroke", { roomCode, stroke });
                     }}
                     onUpdateStroke={(stroke) => {
+                      if (!canWriteWb) return;
                       setWbStrokes((prev) => {
                         const exists = prev.some((s) => s.id === stroke.id);
                         return exists
@@ -1322,28 +1490,50 @@ return (
                       getSocket().emit("whiteboard:stroke-update", { roomCode, stroke });
                     }}
                     onDeleteStroke={(strokeId) => {
+                      if (!canWriteWb) return;
                       setWbStrokes((prev) => prev.filter((s) => s.id !== strokeId));
                       getSocket().emit("whiteboard:stroke-delete", { roomCode, strokeId });
                     }}
-                    onUndo={(pageId) =>
-                      getSocket().emit("whiteboard:undo", { roomCode, pageId })
-                    }
-                    onRedo={(pageId) =>
-                      getSocket().emit("whiteboard:redo", { roomCode, pageId })
-                    }
-                    onClearPage={(pageId) =>
-                      getSocket().emit("whiteboard:clear", { roomCode, pageId })
-                    }
-                    onAddPage={() =>
-                      getSocket().emit("whiteboard:page-add", { roomCode })
-                    }
-                    onDeletePage={(pageId) =>
-                      getSocket().emit("whiteboard:page-delete", { roomCode, pageId })
-                    }
+                    onUndo={(pageId) => {
+                      if (!canWriteWb) return;
+                      getSocket().emit("whiteboard:undo", { roomCode, pageId });
+                    }}
+                    onRedo={(pageId) => {
+                      if (!canWriteWb) return;
+                      getSocket().emit("whiteboard:redo", { roomCode, pageId });
+                    }}
+                    onClearPage={(pageId) => {
+                      if (!canWriteWb) return;
+                      getSocket().emit("whiteboard:clear", { roomCode, pageId });
+                    }}
+                    onAddPage={() => {
+                      if (!canWriteWb) return;
+                      getSocket().emit("whiteboard:page-add", { roomCode });
+                    }}
+                    onDeletePage={(pageId) => {
+                      if (!canWriteWb) return;
+                      getSocket().emit("whiteboard:page-delete", { roomCode, pageId });
+                    }}
                     onChangeBg={(background) => {
+                      if (!canWriteWb) return;
                       setWbBg(background);
                       getSocket().emit("whiteboard:bg", { roomCode, background });
                     }}
+                    onRequestWrite={() =>
+                      getSocket().emit("whiteboard:request-write", { roomCode })
+                    }
+                    onCancelWriteRequest={() =>
+                      getSocket().emit("whiteboard:cancel-request", { roomCode })
+                    }
+                    onGrantWrite={(targetMateId) =>
+                      getSocket().emit("whiteboard:grant-write", { roomCode, targetMateId })
+                    }
+                    onRevokeWrite={(targetMateId) =>
+                      getSocket().emit("whiteboard:revoke-write", { roomCode, targetMateId })
+                    }
+                    onRevokeAllWrite={() =>
+                      getSocket().emit("whiteboard:revoke-all", { roomCode })
+                    }
                     onAskAiWithBoard={(base64Png) => {
                       setPendingBoardSnapshot(base64Png);
                       setAiOpen(true);

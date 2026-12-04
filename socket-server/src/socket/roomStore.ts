@@ -7,10 +7,12 @@ import type {
   WhiteboardBackground,
   WhiteboardPage,
   WhiteboardStroke,
+  WhiteboardWriteRequest,
 } from "../types/socket";
 
 export interface RoomRuntimeState {
   roomCode: string;
+  hostMateId: string;
   peers: Map<string, RoomPeer>;
   stageMode: StageMode;
   pomodoro: PomodoroState;
@@ -20,6 +22,8 @@ export interface RoomRuntimeState {
   whiteboardStrokes: WhiteboardStroke[];
   whiteboardRedoStack: WhiteboardStroke[];
   whiteboardBg: WhiteboardBackground;
+  whiteboardWriters: Set<string>;
+  whiteboardWriteRequests: Map<string, WhiteboardWriteRequest>;
   timerInterval: ReturnType<typeof setInterval> | null;
   whiteboardPersistTimeout: ReturnType<typeof setTimeout> | null;
 }
@@ -32,6 +36,7 @@ export function getOrCreateRoom(roomCode: string): RoomRuntimeState {
   if (!room) {
     room = {
       roomCode: key,
+      hostMateId: "",
       peers: new Map(),
       stageMode: "none",
       pomodoro: {
@@ -58,6 +63,8 @@ export function getOrCreateRoom(roomCode: string): RoomRuntimeState {
       whiteboardStrokes: [],
       whiteboardRedoStack: [],
       whiteboardBg: "chalkboard",
+      whiteboardWriters: new Set(),
+      whiteboardWriteRequests: new Map(),
       timerInterval: null,
       whiteboardPersistTimeout: null,
     };

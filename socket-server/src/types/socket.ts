@@ -105,6 +105,31 @@ export interface WhiteboardStroke {
   authorMateId: string;
 }
 
+export interface WhiteboardLiveUpdate {
+  action: "start" | "append" | "shape" | "end";
+  strokeId: string;
+  pageId: string;
+  authorMateId: string;
+  tool?: WhiteboardTool;
+  color?: string;
+  width?: number;
+  points?: Point2D[];
+  start?: Point2D;
+  end?: Point2D;
+}
+
+export interface WhiteboardWriteRequest {
+  mateId: string;
+  name: string;
+  requestedAt: string;
+}
+
+export interface WhiteboardPermissionsPayload {
+  hostMateId: string;
+  writers: string[];
+  requests: WhiteboardWriteRequest[];
+}
+
 export interface LiveInvitePayload {
   _id: string;
   roomCode: string;

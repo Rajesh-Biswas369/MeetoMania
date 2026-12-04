@@ -5,10 +5,12 @@ import { jsPDF } from "jspdf";
 import type {
   Point2D,
   WhiteboardBackground,
+  WhiteboardLiveUpdate,
   WhiteboardPage,
   WhiteboardStroke,
   WhiteboardTextStyle,
   WhiteboardTool,
+  WhiteboardWriteRequest,
 } from "@/types/socket";
 import {
   AlignCenter,
@@ -25,16 +27,20 @@ import {
   Highlighter,
   Italic,
   List,
+  Lock,
   Minus,
   Pen,
   Plus,
   Redo2,
+  ShieldCheck,
   Square,
   Strikethrough,
   Trash2,
   Type,
   Underline,
   Undo2,
+  UserCheck,
+  UserX,
   X,
 } from "lucide-react";
 
@@ -43,8 +49,17 @@ interface CollaborativeWhiteboardProps {
   roomTitle: string;
   pages: WhiteboardPage[];
   strokes: WhiteboardStroke[];
+  liveStrokes: WhiteboardStroke[];
   background: WhiteboardBackground;
   selfMateId: string;
+  hostMateId: string;
+  isHost: boolean;
+  canWrite: boolean;
+  hasPendingRequest: boolean;
+  peers: { name: string; mateId: string }[];
+  writers: string[];
+  writeRequests: WhiteboardWriteRequest[];
+  onEmitLiveStroke: (live: WhiteboardLiveUpdate) => void;
   onEmitStroke: (stroke: WhiteboardStroke) => void;
   onUpdateStroke: (stroke: WhiteboardStroke) => void;
   onDeleteStroke: (strokeId: string) => void;
@@ -54,6 +69,11 @@ interface CollaborativeWhiteboardProps {
   onAddPage: () => void;
   onDeletePage: (pageId: string) => void;
   onChangeBg: (bg: WhiteboardBackground) => void;
+  onRequestWrite: () => void;
+  onCancelWriteRequest: () => void;
+  onGrantWrite: (targetMateId: string) => void;
+  onRevokeWrite: (targetMateId: string) => void;
+  onRevokeAllWrite: () => void;
   onAskAiWithBoard: (base64Png: string) => void;
   onClose: () => void;
 }
@@ -398,7 +418,9 @@ interface WhiteboardPageCanvasProps {
   index: number;
   totalPages: number;
   isActive: boolean;
+  canWrite: boolean;
   pageStrokes: WhiteboardStroke[];
+  livePageStrokes: WhiteboardStroke[];
   background: WhiteboardBackground;
   tool: WhiteboardTool;
   color: string;
@@ -406,6 +428,7 @@ interface WhiteboardPageCanvasProps {
   selfMateId: string;
   registerCanvas: (pageId: string, el: HTMLCanvasElement | null) => void;
   onActivatePage: (pageId: string) => void;
+  onEmitLiveStroke: (live: WhiteboardLiveUpdate) => void;
   onEmitStroke: (stroke: WhiteboardStroke) => void;
   onUpdateStroke: (stroke: WhiteboardStroke) => void;
   onDeleteStroke: (strokeId: string) => void;
@@ -418,7 +441,9 @@ function WhiteboardPageCanvas({
   index,
   totalPages,
   isActive,
+  canWrite,
   pageStrokes,
+  livePageStrokes,
   background,
   tool,
   color,
@@ -426,6 +451,7 @@ function WhiteboardPageCanvas({
   selfMateId,
   registerCanvas,
   onActivatePage,
+  onEmitLiveStroke,
   onEmitStroke,
   onUpdateStroke,
   onDeleteStroke,
@@ -439,6 +465,10 @@ function WhiteboardPageCanvas({
   const [editing, setEditing] = useState<EditingAnnotationState | null>(null);
   const [displayScale, setDisplayScale] = useState(1);
   const isDrawingRef = useRef(false);
+  const draftStrokeRef = useRef<WhiteboardStroke | null>(null);
+  const unsentPointsRef = useRef<Point2D[]>([]);
+  const latestShapeEndRef = useRef<Point2D | null>(null);
+  const liveRafRef = useRef<number | null>(null);
   const dragModeRef = useRef<
     | { kind: "move"; startClientX: number; startClientY: number; origX: number; origY: number }
     | { kind: "resize"; startClientX: number; origW: number }
@@ -479,6 +509,26 @@ function WhiteboardPageCanvas({
     }
   }, [pageStrokes, editing]);
 
+  // Immediately cancel active drawing or text editing if host revokes permission
+  useEffect(() => {
+    if (canWrite) return;
+    if (syncTimeoutRef.current) {
+      clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
+    if (liveRafRef.current !== null) {
+      cancelAnimationFrame(liveRafRef.current);
+      liveRafRef.current = null;
+    }
+    unsentPointsRef.current = [];
+    latestShapeEndRef.current = null;
+    dragModeRef.current = null;
+    isDrawingRef.current = false;
+    draftStrokeRef.current = null;
+    setDraftStroke(null);
+    setEditing(null);
+  }, [canWrite]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
@@ -489,10 +539,14 @@ function WhiteboardPageCanvas({
       if (editing && s.id === editing.stroke.id) continue;
       renderStroke(ctx, s, background);
     }
+    for (const live of livePageStrokes) {
+      if (draftStroke && live.id === draftStroke.id) continue;
+      renderStroke(ctx, live, background);
+    }
     if (draftStroke) {
       renderStroke(ctx, draftStroke, background);
     }
-  }, [pageStrokes, draftStroke, background, editing]);
+  }, [pageStrokes, livePageStrokes, draftStroke, background, editing]);
 
   // Focus and auto-size inline textarea when annotation editor opens/changes
   useEffect(() => {
@@ -571,22 +625,23 @@ function WhiteboardPageCanvas({
   );
 
   const scheduleLiveUpdate = (nextState: EditingAnnotationState) => {
-    if (nextState.isNew) return;
+    if (nextState.isNew || !canWrite) return;
     if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
     syncTimeoutRef.current = setTimeout(() => {
       onUpdateStroke(nextState.stroke);
-    }, 90);
+    }, 35);
   };
 
   const updateEditingStroke = (
     updater: (prev: WhiteboardStroke) => WhiteboardStroke,
     syncImmediately = false
   ) => {
+    if (!canWrite) return;
     setEditing((prev) => {
       if (!prev) return null;
       const nextStroke = updater(prev.stroke);
       let isNew = prev.isNew;
-      if (isNew && syncImmediately && nextStroke.text?.trim()) {
+      if (isNew && nextStroke.text?.trim()) {
         onEmitStroke(nextStroke);
         isNew = false;
       } else if (!isNew) {
@@ -631,6 +686,7 @@ function WhiteboardPageCanvas({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     onActivatePage(page.id);
+    if (!canWrite) return;
     const pt = toLogicalPoint(e);
 
     if (editing) {
@@ -702,10 +758,28 @@ function WhiteboardPageCanvas({
       base.start = pt;
       base.end = pt;
     }
+
+    draftStrokeRef.current = base;
+    unsentPointsRef.current = [];
+    latestShapeEndRef.current = null;
     setDraftStroke(base);
+
+    onEmitLiveStroke({
+      action: "start",
+      strokeId: base.id,
+      pageId: page.id,
+      authorMateId: selfMateId,
+      tool: base.tool,
+      color: base.color,
+      width: base.width,
+      points: base.points,
+      start: base.start,
+      end: base.end,
+    });
   };
 
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!canWrite) return;
     const pt = toLogicalPoint(e);
     const hit = findTextAtPoint(pt);
     if (hit) {
@@ -714,31 +788,93 @@ function WhiteboardPageCanvas({
     }
   };
 
+  const flushLiveDelta = useCallback(() => {
+    liveRafRef.current = null;
+    const current = draftStrokeRef.current;
+    if (!current || !isDrawingRef.current) return;
+
+    if (unsentPointsRef.current.length > 0) {
+      const delta = unsentPointsRef.current;
+      unsentPointsRef.current = [];
+      onEmitLiveStroke({
+        action: "append",
+        strokeId: current.id,
+        pageId: page.id,
+        authorMateId: selfMateId,
+        tool: current.tool,
+        color: current.color,
+        width: current.width,
+        points: delta,
+      });
+    } else if (latestShapeEndRef.current) {
+      const endPt = latestShapeEndRef.current;
+      latestShapeEndRef.current = null;
+      onEmitLiveStroke({
+        action: "shape",
+        strokeId: current.id,
+        pageId: page.id,
+        authorMateId: selfMateId,
+        end: endPt,
+      });
+    }
+  }, [onEmitLiveStroke, page.id, selfMateId]);
+
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawingRef.current || !draftStroke) return;
+    const current = draftStrokeRef.current;
+    if (!isDrawingRef.current || !current || !canWrite) return;
     const pt = toLogicalPoint(e);
 
+    let next: WhiteboardStroke;
     if (
-      draftStroke.tool === "pen" ||
-      draftStroke.tool === "highlighter" ||
-      draftStroke.tool === "eraser"
+      current.tool === "pen" ||
+      current.tool === "highlighter" ||
+      current.tool === "eraser"
     ) {
-      setDraftStroke({
-        ...draftStroke,
-        points: [...(draftStroke.points ?? []), pt],
-      });
+      next = {
+        ...current,
+        points: [...(current.points ?? []), pt],
+      };
+      unsentPointsRef.current.push(pt);
     } else {
-      setDraftStroke({
-        ...draftStroke,
+      next = {
+        ...current,
         end: pt,
-      });
+      };
+      latestShapeEndRef.current = pt;
+    }
+
+    draftStrokeRef.current = next;
+    setDraftStroke(next);
+
+    if (liveRafRef.current === null) {
+      liveRafRef.current = requestAnimationFrame(flushLiveDelta);
     }
   };
 
   const finishStroke = () => {
-    if (!isDrawingRef.current || !draftStroke) return;
+    const current = draftStrokeRef.current;
+    if (!isDrawingRef.current || !current) return;
     isDrawingRef.current = false;
-    onEmitStroke(draftStroke);
+
+    if (liveRafRef.current !== null) {
+      cancelAnimationFrame(liveRafRef.current);
+      liveRafRef.current = null;
+    }
+    unsentPointsRef.current = [];
+    latestShapeEndRef.current = null;
+
+    if (canWrite) {
+      onEmitStroke(current);
+    } else {
+      onEmitLiveStroke({
+        action: "end",
+        strokeId: current.id,
+        pageId: page.id,
+        authorMateId: selfMateId,
+      });
+    }
+
+    draftStrokeRef.current = null;
     setDraftStroke(null);
   };
 
@@ -829,34 +965,36 @@ function WhiteboardPageCanvas({
           )}
         </button>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              onClearPage(page.id);
-            }}
-            className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9] hover:text-[#F5F5F7] transition-colors"
-            title={`Clear Page ${index + 1}`}
-          >
-            Clear
-          </button>
-          <button
-            type="button"
-            disabled={totalPages <= 1}
-            onClick={() => onDeletePage(page.id)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] text-[10px] font-mono text-[#9E9EA9] hover:text-[#EF233C] disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-            title={
-              totalPages <= 1
-                ? "Cannot delete the last remaining page"
-                : `Delete Page ${index + 1}`
-            }
-            aria-label={`Delete Page ${index + 1}`}
-          >
-            <Trash2 className="w-3 h-3" />
-            <span className="hidden sm:inline">Delete</span>
-          </button>
-        </div>
+        {canWrite && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                onClearPage(page.id);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9] hover:text-[#F5F5F7] transition-colors"
+              title={`Clear Page ${index + 1}`}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              disabled={totalPages <= 1}
+              onClick={() => onDeletePage(page.id)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] text-[10px] font-mono text-[#9E9EA9] hover:text-[#EF233C] disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+              title={
+                totalPages <= 1
+                  ? "Cannot delete the last remaining page"
+                  : `Delete Page ${index + 1}`
+              }
+              aria-label={`Delete Page ${index + 1}`}
+            >
+              <Trash2 className="w-3 h-3" />
+              <span className="hidden sm:inline">Delete</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Canvas Sheet + Inline Rich-Text Layer */}
@@ -877,13 +1015,18 @@ function WhiteboardPageCanvas({
             onPointerCancel={finishStroke}
             onDoubleClick={handleCanvasDoubleClick}
             className={`w-full h-auto block aspect-video touch-none ${
-              tool === "text" ? "cursor-text" : "cursor-crosshair"
+              !canWrite
+                ? "cursor-default"
+                : tool === "text"
+                ? "cursor-text"
+                : "cursor-crosshair"
             }`}
           />
         </div>
 
-        {/* Clickable selection targets when Text tool is active (never blocks drawing tools) */}
-        {tool === "text" &&
+        {/* Clickable selection targets when Text tool is active & editable */}
+        {canWrite &&
+          tool === "text" &&
           textOverlays.map((st) => {
             if (editing?.stroke.id === st.id) return null;
             const style = getNormalizedTextStyle(st);
@@ -1287,8 +1430,17 @@ export function CollaborativeWhiteboard({
   roomTitle,
   pages,
   strokes,
+  liveStrokes,
   background,
   selfMateId,
+  hostMateId,
+  isHost,
+  canWrite,
+  hasPendingRequest,
+  peers,
+  writers,
+  writeRequests,
+  onEmitLiveStroke,
   onEmitStroke,
   onUpdateStroke,
   onDeleteStroke,
@@ -1298,6 +1450,11 @@ export function CollaborativeWhiteboard({
   onAddPage,
   onDeletePage,
   onChangeBg,
+  onRequestWrite,
+  onCancelWriteRequest,
+  onGrantWrite,
+  onRevokeWrite,
+  onRevokeAllWrite,
   onAskAiWithBoard,
   onClose,
 }: CollaborativeWhiteboardProps) {
@@ -1305,6 +1462,7 @@ export function CollaborativeWhiteboard({
   const [color, setColor] = useState("#F5F5F7");
   const [width, setWidth] = useState(3);
   const [activePageId, setActivePageId] = useState(pages[0]?.id || "page-1");
+  const [accessPanelOpen, setAccessPanelOpen] = useState(false);
 
   const canvasMapRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1347,6 +1505,17 @@ export function CollaborativeWhiteboard({
     }
     return map;
   }, [pages, strokes]);
+
+  const liveStrokesByPage = useMemo(() => {
+    const map = new Map<string, WhiteboardStroke[]>();
+    for (const p of pages) map.set(p.id, []);
+    const fallbackPageId = pages[0]?.id || "page-1";
+    for (const s of liveStrokes) {
+      const pid = s.pageId && map.has(s.pageId) ? s.pageId : fallbackPageId;
+      map.get(pid)?.push(s);
+    }
+    return map;
+  }, [pages, liveStrokes]);
 
   const activePageIndex = Math.max(
     0,
@@ -1475,100 +1644,273 @@ export function CollaborativeWhiteboard({
 
   return (
     <div className="w-full h-full flex flex-col bg-[#0E0E11] rounded-xl overflow-hidden border border-white/[0.08]">
-      {/* Functional Toolbar */}
-      <div className="px-3 py-2.5 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2 bg-[#141418]">
-        <div className="flex flex-wrap items-center gap-1">
-          {tools.map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTool(t.id)}
-                className={`p-2 rounded-lg text-xs transition-colors ${
-                  tool === t.id
-                    ? "bg-[#EF233C] text-white"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-                }`}
-                title={t.label}
-                aria-label={t.label}
-              >
-                <Icon className="w-4 h-4" />
-              </button>
-            );
-          })}
+      {/* Functional Toolbar + Host Permission Controls */}
+      <div className="px-3 py-2.5 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2 bg-[#141418] relative z-30">
+        {canWrite ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {tools.map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setTool(t.id)}
+                  className={`p-2 rounded-lg text-xs transition-colors ${
+                    tool === t.id
+                      ? "bg-[#EF233C] text-white"
+                      : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                  }`}
+                  title={t.label}
+                  aria-label={t.label}
+                >
+                  <Icon className="w-4 h-4" />
+                </button>
+              );
+            })}
 
-          <div className="w-px h-5 bg-white/[0.08] mx-1" />
+            <div className="w-px h-5 bg-white/[0.08] mx-1" />
 
-          <div className="flex items-center gap-1.5">
-            {PALETTE.map((c) => (
-              <button
-                key={c}
-                onClick={() => setColor(c)}
-                style={{ backgroundColor: c }}
-                className={`w-4 h-4 rounded-full border transition-transform ${
-                  color === c ? "border-[#FACC15] scale-125" : "border-white/[0.2]"
-                }`}
-                title={`Ink ${c}`}
-                aria-label={`Select color ${c}`}
-              />
-            ))}
+            <div className="flex items-center gap-1.5">
+              {PALETTE.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setColor(c)}
+                  style={{ backgroundColor: c }}
+                  className={`w-4 h-4 rounded-full border transition-transform ${
+                    color === c ? "border-[#FACC15] scale-125" : "border-white/[0.2]"
+                  }`}
+                  title={`Ink ${c}`}
+                  aria-label={`Select color ${c}`}
+                />
+              ))}
+            </div>
+
+            <div className="w-px h-5 bg-white/[0.08] mx-1" />
+
+            <input
+              type="range"
+              min={2}
+              max={12}
+              value={width}
+              onChange={(e) => setWidth(Number(e.target.value))}
+              className="w-16 accent-[#EF233C]"
+              title={`Stroke width: ${width}px`}
+            />
+
+            {!isHost && (
+              <span className="ml-2 px-2 py-0.5 rounded-md bg-[#FACC15]/15 border border-[#FACC15]/40 font-mono text-[10px] text-[#FACC15]">
+                WRITE APPROVED
+              </span>
+            )}
           </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.1] font-mono text-[10px] uppercase tracking-wider text-[#9E9EA9]">
+              <Lock className="w-3.5 h-3.5 text-[#EF233C]" />
+              View Only · Scroll Allowed
+            </span>
 
-          <div className="w-px h-5 bg-white/[0.08] mx-1" />
-
-          <input
-            type="range"
-            min={2}
-            max={12}
-            value={width}
-            onChange={(e) => setWidth(Number(e.target.value))}
-            className="w-16 accent-[#EF233C]"
-            title={`Stroke width: ${width}px`}
-          />
-        </div>
+            {hasPendingRequest ? (
+              <button
+                type="button"
+                onClick={onCancelWriteRequest}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FACC15]/15 hover:bg-[#FACC15]/25 border border-[#FACC15]/45 text-xs font-semibold text-[#FACC15] transition-colors"
+              >
+                <span>Request Sent · Waiting for Host</span>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onRequestWrite}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-fiery text-xs font-semibold text-white transition-all"
+              >
+                <Pen className="w-3.5 h-3.5" />
+                <span>Request Write Access</span>
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9]">
             PG {activePageIndex + 1}/{pages.length}
           </span>
 
-          <button
-            type="button"
-            onClick={onAddPage}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B1B21] hover:bg-[#24242C] border border-white/[0.1] text-xs font-medium text-[#F5F5F7] transition-colors"
-            title="Add Whiteboard Page"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#FACC15]" />
-            <span>Page</span>
-          </button>
+          {canWrite && (
+            <>
+              <button
+                type="button"
+                onClick={onAddPage}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B1B21] hover:bg-[#24242C] border border-white/[0.1] text-xs font-medium text-[#F5F5F7] transition-colors"
+                title="Add Whiteboard Page"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#FACC15]" />
+                <span>Page</span>
+              </button>
 
-          <select
-            value={background}
-            onChange={(e) => onChangeBg(e.target.value as WhiteboardBackground)}
-            className="px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none"
-          >
-            <option value="chalkboard">Matte Charcoal</option>
-            <option value="white">Clean White</option>
-            <option value="math-grid">Math Grid</option>
-            <option value="dot-grid">Dot Grid</option>
-          </select>
+              <select
+                value={background}
+                onChange={(e) => onChangeBg(e.target.value as WhiteboardBackground)}
+                className="px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.08] text-xs text-[#F5F5F7] focus:outline-none"
+              >
+                <option value="chalkboard">Matte Charcoal</option>
+                <option value="white">Clean White</option>
+                <option value="math-grid">Math Grid</option>
+                <option value="dot-grid">Dot Grid</option>
+              </select>
 
-          <button
-            onClick={() => onUndo(activePageId)}
-            className="p-2 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-            title="Undo on Active Page"
-            aria-label="Undo"
-          >
-            <Undo2 className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => onRedo(activePageId)}
-            className="p-2 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-            title="Redo on Active Page"
-            aria-label="Redo"
-          >
-            <Redo2 className="w-4 h-4" />
-          </button>
+              <button
+                onClick={() => onUndo(activePageId)}
+                className="p-2 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                title="Undo on Active Page"
+                aria-label="Undo"
+              >
+                <Undo2 className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => onRedo(activePageId)}
+                className="p-2 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                title="Redo on Active Page"
+                aria-label="Redo"
+              >
+                <Redo2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
+
+          {isHost && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAccessPanelOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                  writeRequests.length > 0
+                    ? "bg-[#EF233C]/15 border-[#EF233C]/60 text-[#F5F5F7]"
+                    : writers.length > 0
+                    ? "bg-[#FACC15]/15 border-[#FACC15]/45 text-[#FACC15]"
+                    : "bg-[#1B1B21] border-white/[0.1] text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Manage Whiteboard Write Permissions"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#FACC15]" />
+                <span>Access</span>
+                {(writeRequests.length > 0 || writers.length > 0) && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#EF233C] text-white font-mono text-[10px]">
+                    {writeRequests.length > 0 ? writeRequests.length : writers.length}
+                  </span>
+                )}
+              </button>
+
+              {accessPanelOpen && (
+                <div className="absolute right-0 top-full mt-2 w-72 rounded-xl bg-[#141418] border border-white/[0.14] shadow-2xl p-3 space-y-3 z-40">
+                  <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#FACC15]">
+                      Host Board Control
+                    </span>
+                    {writers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={onRevokeAllWrite}
+                        className="text-[10px] font-mono text-[#EF233C] hover:underline"
+                      >
+                        Lock All
+                      </button>
+                    )}
+                  </div>
+
+                  {writeRequests.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="font-mono text-[10px] uppercase text-[#9E9EA9]">
+                        Pending Requests ({writeRequests.length})
+                      </p>
+                      {writeRequests.map((req) => (
+                        <div
+                          key={req.mateId}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-[#EF233C]/35"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-[#F5F5F7] truncate">
+                              {req.name}
+                            </p>
+                            <p className="font-mono text-[10px] text-[#5E5E69]">
+                              {req.mateId}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onGrantWrite(req.mateId)}
+                              className="p-1.5 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300"
+                              title="Approve Write Access"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRevokeWrite(req.mateId)}
+                              className="p-1.5 rounded-md bg-[#EF233C]/20 hover:bg-[#EF233C]/35 text-[#EF233C]"
+                              title="Decline Request"
+                            >
+                              <UserX className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    <p className="font-mono text-[10px] uppercase text-[#9E9EA9]">
+                      Participants
+                    </p>
+                    {peers.filter((p) => p.mateId.toUpperCase() !== hostMateId.toUpperCase())
+                      .length === 0 ? (
+                      <p className="text-[11px] text-[#5E5E69]">
+                        No other participants connected yet.
+                      </p>
+                    ) : (
+                      peers
+                        .filter((p) => p.mateId.toUpperCase() !== hostMateId.toUpperCase())
+                        .map((peer) => {
+                          const approved = writers.includes(peer.mateId.toUpperCase());
+                          return (
+                            <div
+                              key={peer.mateId}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0E0E11] border border-white/[0.06]"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-[#F5F5F7] truncate">
+                                  {peer.name}
+                                </p>
+                                <p className="font-mono text-[10px] text-[#5E5E69]">
+                                  {approved ? "Can Write" : "View Only"}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  approved
+                                    ? onRevokeWrite(peer.mateId)
+                                    : onGrantWrite(peer.mateId)
+                                }
+                                className={`px-2 py-1 rounded-md font-mono text-[10px] font-semibold transition-colors ${
+                                  approved
+                                    ? "bg-[#EF233C]/20 hover:bg-[#EF233C]/35 text-[#EF233C]"
+                                    : "bg-[#FACC15]/15 hover:bg-[#FACC15]/25 text-[#FACC15]"
+                                }`}
+                              >
+                                {approved ? "Revoke" : "Allow"}
+                              </button>
+                            </div>
+                          );
+                        })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             onClick={handleDownloadPdf}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1B1B21] hover:bg-[#24242C] border border-white/[0.1] text-xs font-medium text-[#FACC15] transition-colors"
@@ -1597,7 +1939,40 @@ export function CollaborativeWhiteboard({
         </div>
       </div>
 
-      {/* Scrollable Vertical Multi-Page Canvas Stack */}
+      {/* Live Inline Host Approval Strip when Pending Requests Arrive */}
+      {isHost && writeRequests.length > 0 && (
+        <div className="px-4 py-2 border-b border-[#EF233C]/30 bg-[#1B1316] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[#FACC15]">
+              Write Requests:
+            </span>
+            {writeRequests.map((req) => (
+              <div
+                key={req.mateId}
+                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.1] text-xs"
+              >
+                <span className="font-medium text-[#F5F5F7]">{req.name}</span>
+                <button
+                  type="button"
+                  onClick={() => onGrantWrite(req.mateId)}
+                  className="px-2 py-0.5 rounded bg-emerald-600/30 hover:bg-emerald-600/45 text-emerald-300 font-mono text-[10px] font-semibold"
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRevokeWrite(req.mateId)}
+                  className="px-2 py-0.5 rounded bg-[#EF233C]/25 hover:bg-[#EF233C]/40 text-[#EF233C] font-mono text-[10px] font-semibold"
+                >
+                  Deny
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Scrollable Vertical Multi-Page Canvas Stack (always scrollable for all participants) */}
       <div
         ref={scrollContainerRef}
         className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 bg-[#070709]"
@@ -1609,7 +1984,9 @@ export function CollaborativeWhiteboard({
             index={idx}
             totalPages={pages.length}
             isActive={page.id === activePageId}
+            canWrite={canWrite}
             pageStrokes={strokesByPage.get(page.id) ?? []}
+            livePageStrokes={liveStrokesByPage.get(page.id) ?? []}
             background={background}
             tool={tool}
             color={color}
@@ -1617,6 +1994,7 @@ export function CollaborativeWhiteboard({
             selfMateId={selfMateId}
             registerCanvas={registerCanvas}
             onActivatePage={setActivePageId}
+            onEmitLiveStroke={onEmitLiveStroke}
             onEmitStroke={onEmitStroke}
             onUpdateStroke={onUpdateStroke}
             onDeleteStroke={onDeleteStroke}
@@ -1625,17 +2003,19 @@ export function CollaborativeWhiteboard({
           />
         ))}
 
-        {/* Bottom Scroll Action: Add Next Page */}
-        <div className="w-full max-w-5xl mx-auto pb-4">
-          <button
-            type="button"
-            onClick={onAddPage}
-            className="w-full py-4 rounded-xl border border-dashed border-white/[0.14] hover:border-[#FACC15]/50 bg-[#0E0E11] hover:bg-[#141418] text-xs font-medium text-[#9E9EA9] hover:text-[#F5F5F7] inline-flex items-center justify-center gap-2 transition-colors"
-          >
-            <Plus className="w-4 h-4 text-[#FACC15]" />
-            <span>Add Page {pages.length + 1}</span>
-          </button>
-        </div>
+        {/* Bottom Scroll Action: Add Next Page (Host / Approved Writers only) */}
+        {canWrite && (
+          <div className="w-full max-w-5xl mx-auto pb-4">
+            <button
+              type="button"
+              onClick={onAddPage}
+              className="w-full py-4 rounded-xl border border-dashed border-white/[0.14] hover:border-[#FACC15]/50 bg-[#0E0E11] hover:bg-[#141418] text-xs font-medium text-[#9E9EA9] hover:text-[#F5F5F7] inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Plus className="w-4 h-4 text-[#FACC15]" />
+              <span>Add Page {pages.length + 1}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
