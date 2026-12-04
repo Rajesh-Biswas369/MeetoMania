@@ -61,7 +61,7 @@ interface ControlsDockProps {
   onToggleHand: () => void;
   onTogglePomodoro: () => void;
   onToggleGenericTimer: () => void;
-  onSetStage: (mode: StageMode) => void;
+  onToggleWhiteboard: () => void;
   onToggleAi: () => void;
   onToggleChat: () => void;
   onToggleParticipants: () => void;
@@ -101,7 +101,7 @@ export function ControlsDock({
   onToggleHand,
   onTogglePomodoro,
   onToggleGenericTimer,
-  onSetStage,
+  onToggleWhiteboard,
   onToggleAi,
   onToggleChat,
   onToggleParticipants,
@@ -360,7 +360,7 @@ export function ControlsDock({
 
         {/* Collaborative Whiteboard */}
         <DockItem
-          onClick={() => onSetStage(stageMode === "whiteboard" ? "none" : "whiteboard")}
+          onClick={onToggleWhiteboard}
           title="Collaborative Whiteboard (W)"
           ariaLabel="Whiteboard"
           className={

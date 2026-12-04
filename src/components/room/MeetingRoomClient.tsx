@@ -190,6 +190,7 @@ export function MeetingRoomClient({
   const [peers, setPeers] = useState<RoomPeer[]>([]);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const [stageMode, setStageMode] = useState<StageMode>("none");
+  const [localWbOpen, setLocalWbOpen] = useState(false);
 
   const [chatMessages, setChatMessages] = useState<ChatMessagePayload[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
@@ -511,6 +512,7 @@ export function MeetingRoomClient({
 
     const onStageChanged = (data: { stageMode: StageMode }) => {
       setStageMode(data.stageMode);
+      setLocalWbOpen(false);
     };
 
     const onChatMessage = (msg: ChatMessagePayload) => {
@@ -1059,11 +1061,24 @@ export function MeetingRoomClient({
 
   const handleSetStage = useCallback(
     (mode: StageMode) => {
+      setLocalWbOpen(false);
       setStageMode(mode);
       getSocket().emit("stage:set", { roomCode, stageMode: mode });
     },
     [roomCode]
   );
+
+  const handleToggleWhiteboard = useCallback(() => {
+    if (canWriteWb) {
+      setLocalWbOpen(false);
+      handleSetStage(stageMode === "whiteboard" ? "none" : "whiteboard");
+      return;
+    }
+    if (stageMode === "whiteboard") {
+      return;
+    }
+    setLocalWbOpen((v) => !v);
+  }, [canWriteWb, stageMode, handleSetStage]);
 
   // Keyboard shortcuts (M, V, S, W, A, C, P, T)
   useEffect(() => {
@@ -1076,7 +1091,7 @@ export function MeetingRoomClient({
       if (k === "m") void handleToggleMic();
       else if (k === "v") void handleToggleCam();
     else if (k === "s") void handleToggleScreen();
-    else if (k === "w") handleSetStage(stageMode === "whiteboard" ? "none" : "whiteboard");
+    else if (k === "w") handleToggleWhiteboard();
     else if (k === "p") handleSetStage(stageMode === "pomodoro" ? "none" : "pomodoro");
     else if (k === "t") handleSetStage(stageMode === "generic-timer" ? "none" : "generic-timer");
     else if (k === "a") setAiOpen((v) => !v);
@@ -1086,7 +1101,7 @@ export function MeetingRoomClient({
   };
   window.addEventListener("keydown", onKeyDown);
   return () => window.removeEventListener("keydown", onKeyDown);
-}, [joined, stageMode, handleToggleMic, handleToggleCam, handleToggleScreen, handleSetStage]);
+}, [joined, stageMode, handleToggleMic, handleToggleCam, handleToggleScreen, handleSetStage, handleToggleWhiteboard]);
 
 const handleLeave = () => {
   getSocket().emit("room:leave", { roomCode });
@@ -1123,8 +1138,11 @@ const handleToggleHideParticipant = useCallback((socketId: string) => {
   });
 }, []);
 
+const effectiveStageMode: StageMode =
+  stageMode === "whiteboard" ? "whiteboard" : localWbOpen ? "whiteboard" : stageMode;
+
 const stageActive =
-  stageMode !== "none" ||
+  effectiveStageMode !== "none" ||
   Boolean(enlargedSocketId) ||
   (!screenHiddenLocally && (screenSharing || Boolean(remoteSharer)));
 const ecoBandwidthActive = 1 + peers.length >= 5;
@@ -1419,43 +1437,7 @@ return (
                       />
                     </div>
                   </div>
-                ) : stageMode === "pomodoro" || stageMode === "generic-timer" ? (
-                  <StageTimerCast
-                    mode={stageMode}
-                    pomodoro={pomodoro}
-                    genericTimer={genericTimer}
-                    goals={studyGoals}
-                    selfName={userName}
-                    selfMateId={userMateId}
-                    peers={peers.map((p) => ({ name: p.name, mateId: p.mateId }))}
-                    onPomodoroStart={() => getSocket().emit("pomodoro:start", { roomCode })}
-                    onPomodoroPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
-                    onPomodoroReset={(phase) =>
-                      getSocket().emit("pomodoro:reset", { roomCode, phase })
-                    }
-                    onPomodoroConfigure={(cfg) =>
-                      getSocket().emit("pomodoro:configure", { roomCode, ...cfg })
-                    }
-                    onAddGoal={(text) => getSocket().emit("goals:add", { roomCode, text })}
-                    onToggleGoal={(goalId) =>
-                      getSocket().emit("goals:toggle", { roomCode, goalId })
-                    }
-                    onDeleteGoal={(goalId) =>
-                      getSocket().emit("goals:delete", { roomCode, goalId })
-                    }
-                    onGenericConfigure={(mode, durationMs) =>
-                      getSocket().emit("generic-timer:configure", {
-                        roomCode,
-                        mode,
-                        durationMs,
-                      })
-                    }
-                    onGenericStart={() => getSocket().emit("generic-timer:start", { roomCode })}
-                    onGenericPause={() => getSocket().emit("generic-timer:pause", { roomCode })}
-                    onGenericReset={() => getSocket().emit("generic-timer:reset", { roomCode })}
-                    onExitStage={() => handleSetStage("none")}
-                  />
-                ) : stageMode === "whiteboard" ? (
+                ) : effectiveStageMode === "whiteboard" ? (
                   <CollaborativeWhiteboard
                     roomCode={roomCode}
                     roomTitle={initialTitle}
@@ -1538,7 +1520,46 @@ return (
                       setPendingBoardSnapshot(base64Png);
                       setAiOpen(true);
                     }}
-                    onClose={() => handleSetStage("none")}
+                    onClose={() => {
+                      setLocalWbOpen(false);
+                      if (canWriteWb) handleSetStage("none");
+                    }}
+                  />
+                ) : effectiveStageMode === "pomodoro" || effectiveStageMode === "generic-timer" ? (
+                  <StageTimerCast
+                    mode={effectiveStageMode}
+                    pomodoro={pomodoro}
+                    genericTimer={genericTimer}
+                    goals={studyGoals}
+                    selfName={userName}
+                    selfMateId={userMateId}
+                    peers={peers.map((p) => ({ name: p.name, mateId: p.mateId }))}
+                    onPomodoroStart={() => getSocket().emit("pomodoro:start", { roomCode })}
+                    onPomodoroPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
+                    onPomodoroReset={(phase) =>
+                      getSocket().emit("pomodoro:reset", { roomCode, phase })
+                    }
+                    onPomodoroConfigure={(cfg) =>
+                      getSocket().emit("pomodoro:configure", { roomCode, ...cfg })
+                    }
+                    onAddGoal={(text) => getSocket().emit("goals:add", { roomCode, text })}
+                    onToggleGoal={(goalId) =>
+                      getSocket().emit("goals:toggle", { roomCode, goalId })
+                    }
+                    onDeleteGoal={(goalId) =>
+                      getSocket().emit("goals:delete", { roomCode, goalId })
+                    }
+                    onGenericConfigure={(mode, durationMs) =>
+                      getSocket().emit("generic-timer:configure", {
+                        roomCode,
+                        mode,
+                        durationMs,
+                      })
+                    }
+                    onGenericStart={() => getSocket().emit("generic-timer:start", { roomCode })}
+                    onGenericPause={() => getSocket().emit("generic-timer:pause", { roomCode })}
+                    onGenericReset={() => getSocket().emit("generic-timer:reset", { roomCode })}
+                    onExitStage={() => handleSetStage("none")}
                   />
                 ) : screenSharing && !screenHiddenLocally ? (
                   <ScreenStageViewer
@@ -1696,12 +1717,12 @@ return (
             camOn={camOn}
             screenSharing={screenSharing}
             handRaised={handRaised}
-            stageMode={stageMode}
+            stageMode={effectiveStageMode}
             chatOpen={chatOpen}
             participantsOpen={participantsOpen}
             aiOpen={aiOpen}
-            pomodoroOpen={stageMode === "pomodoro"}
-            genericTimerOpen={stageMode === "generic-timer"}
+            pomodoroOpen={effectiveStageMode === "pomodoro"}
+            genericTimerOpen={effectiveStageMode === "generic-timer"}
             peerCount={1 + peers.length}
             microphones={microphones}
             speakers={speakers}
@@ -1727,7 +1748,7 @@ return (
             onToggleGenericTimer={() =>
               handleSetStage(stageMode === "generic-timer" ? "none" : "generic-timer")
             }
-            onSetStage={handleSetStage}
+            onToggleWhiteboard={handleToggleWhiteboard}
             onToggleAi={() => setAiOpen((v) => !v)}
             onToggleChat={() => setChatOpen((v) => !v)}
             onToggleParticipants={() => setParticipantsOpen((v) => !v)}
