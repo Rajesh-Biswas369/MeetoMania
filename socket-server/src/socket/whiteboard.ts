@@ -47,6 +47,45 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
     }
   );
 
+  socket.on(
+    "whiteboard:stroke-update",
+    (payload: { roomCode: string; stroke: WhiteboardStroke }) => {
+      const room = getRoom(payload.roomCode);
+      if (!room || !payload.stroke?.id) return;
+      const updated: WhiteboardStroke = {
+        ...payload.stroke,
+        pageId: payload.stroke.pageId || room.whiteboardPages[0]?.id || "page-1",
+      };
+      const idx = room.whiteboardStrokes.findIndex((s) => s.id === updated.id);
+      if (idx >= 0) {
+        room.whiteboardStrokes[idx] = updated;
+      } else {
+        room.whiteboardStrokes.push(updated);
+      }
+      socket.to(`room:${room.roomCode}`).emit("whiteboard:stroke-update", updated);
+      scheduleWhiteboardPersist(room);
+    }
+  );
+
+  socket.on(
+    "whiteboard:stroke-delete",
+    (payload: { roomCode: string; strokeId: string }) => {
+      const room = getRoom(payload.roomCode);
+      if (!room || !payload.strokeId) return;
+      const idx = room.whiteboardStrokes.findIndex((s) => s.id === payload.strokeId);
+      if (idx >= 0) {
+        const [removed] = room.whiteboardStrokes.splice(idx, 1);
+        if (removed) {
+          room.whiteboardRedoStack.push(removed);
+        }
+        socket.to(`room:${room.roomCode}`).emit("whiteboard:stroke-delete", {
+          strokeId: payload.strokeId,
+        });
+        scheduleWhiteboardPersist(room);
+      }
+    }
+  );
+
   socket.on("whiteboard:undo", (payload: { roomCode: string; pageId?: string }) => {
     const room = getRoom(payload.roomCode);
     if (!room || room.whiteboardStrokes.length === 0) return;

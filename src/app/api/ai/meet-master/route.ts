@@ -26,12 +26,215 @@ interface MeetMasterRequestBody {
   };
 }
 
+type InputPart =
+  | { type: "text"; text: string }
+  | {
+      type: "image";
+      data: string;
+      mime_type: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+    }
+  | {
+      type: "document";
+      data: string;
+      mime_type: "application/pdf";
+    };
+
 function stripDataUrlPrefix(input: string): { data: string; mimeType?: string } {
   const match = input.match(/^data:([^;]+);base64,(.+)$/);
   if (match) {
     return { mimeType: match[1], data: match[2] };
   }
   return { data: input };
+}
+
+function buildModelChain(thinkingLevel: AllowedThinkingLevel): string[] {
+  const envModel = process.env.GEMINI_MODEL?.trim();
+  const baseChain =
+    thinkingLevel === "xhigh"
+      ? [
+          "gemini-2.5-pro",
+          "gemini-2.5-flash",
+          "gemini-2.5-flash-lite",
+          "gemini-2.0-flash",
+          "gemini-3.5-flash-lite",
+          "gemini-3.8-flash",
+          "gemini-4-hydrogen",
+        ]
+      : [
+          "gemini-2.5-flash",
+          "gemini-2.5-flash-lite",
+          "gemini-2.0-flash",
+          "gemini-3.5-flash-lite",
+          "gemini-3.8-flash",
+          "gemini-4-hydrogen",
+        ];
+
+  const ordered = envModel ? [envModel, ...baseChain] : baseChain;
+  return Array.from(new Set(ordered.filter(Boolean)));
+}
+
+function getErrorInfo(err: unknown): { status?: number; message: string } {
+  if (!err || typeof err !== "object") {
+    return { message: String(err || "Unknown error") };
+  }
+  const obj = err as { status?: number; code?: number; message?: string };
+  const message = obj.message || String(err);
+  const status =
+    typeof obj.status === "number"
+      ? obj.status
+      : typeof obj.code === "number"
+      ? obj.code
+      : undefined;
+  return { status, message };
+}
+
+function isRetryableModelError(err: unknown): { retryable: boolean; isTransient: boolean } {
+  const { status, message } = getErrorInfo(err);
+  const lower = message.toLowerCase();
+
+  const isTransient =
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes("429") ||
+    lower.includes("503") ||
+    lower.includes("502") ||
+    lower.includes("504") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("unavailable");
+
+  const isUnavailable =
+    status === 404 ||
+    status === 400 ||
+    lower.includes("404") ||
+    lower.includes("not found") ||
+    lower.includes("no longer available") ||
+    lower.includes("not supported");
+
+  return {
+    retryable: isTransient || isUnavailable,
+    isTransient,
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function* streamModelAttempt(
+  ai: GoogleGenAI,
+  model: string,
+  inputParts: InputPart[],
+  systemInstruction: string,
+  thinkingLevel: AllowedThinkingLevel,
+  previousInteractionId?: string
+): AsyncGenerator<
+  | { kind: "meta"; model: string; interactionId?: string }
+  | { kind: "delta"; text: string }
+  | { kind: "done"; interactionId?: string }
+> {
+  // Prefer Interactions API when supported (supports thinking_level & previous_interaction_id)
+  try {
+    const stream = await ai.interactions.create({
+      model,
+      input: inputParts,
+      system_instruction: systemInstruction,
+      previous_interaction_id: previousInteractionId || undefined,
+      generation_config: {
+        thinking_level: thinkingLevel,
+      },
+      stream: true,
+    });
+
+    let emittedAnyText = false;
+    let currentInteractionId = previousInteractionId;
+
+    for await (const event of stream) {
+      if (event.event_type === "interaction.created") {
+        currentInteractionId = event.interaction?.id || currentInteractionId;
+        yield {
+          kind: "meta",
+          model,
+          interactionId: currentInteractionId,
+        };
+      } else if (event.event_type === "step.delta") {
+        if (event.delta?.type === "text" && event.delta.text) {
+          if (!emittedAnyText) {
+            emittedAnyText = true;
+            yield {
+              kind: "meta",
+              model,
+              interactionId: currentInteractionId,
+            };
+          }
+          yield { kind: "delta", text: event.delta.text };
+        }
+      } else if (event.event_type === "interaction.completed") {
+        yield {
+          kind: "done",
+          interactionId: event.interaction?.id || currentInteractionId,
+        };
+        return;
+      } else if (event.event_type === "error") {
+        const msg = event.error?.message || `Stream error from ${model}`;
+        throw new Error(msg);
+      }
+    }
+
+    if (emittedAnyText) {
+      yield { kind: "done", interactionId: currentInteractionId };
+      return;
+    }
+    throw new Error(`No text delta returned by ${model}`);
+  } catch (interactionsErr) {
+    // If Interactions API rejects for this model/payload, try standard generateContentStream on the same model
+    const { retryable } = isRetryableModelError(interactionsErr);
+    if (!retryable) {
+      throw interactionsErr;
+    }
+
+    const parts = inputParts.map((part) => {
+      if (part.type === "text") {
+        return { text: part.text };
+      }
+      return {
+        inlineData: {
+          mimeType: part.mime_type,
+          data: part.data,
+        },
+      };
+    });
+
+    const contentStream = await ai.models.generateContentStream({
+      model,
+      contents: [{ role: "user", parts }],
+      config: {
+        systemInstruction,
+      },
+    });
+
+    let emittedMeta = false;
+    for await (const chunk of contentStream) {
+      if (chunk.text) {
+        if (!emittedMeta) {
+          emittedMeta = true;
+          yield { kind: "meta", model };
+        }
+        yield { kind: "delta", text: chunk.text };
+      }
+    }
+
+    if (emittedMeta) {
+      yield { kind: "done" };
+      return;
+    }
+
+    throw interactionsErr;
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -46,7 +249,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to your .env file to enable Meet Master AI.",
+            "GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to your environment variables to enable Meet Master AI.",
         },
         { status: 503 }
       );
@@ -116,19 +319,6 @@ Guidelines:
       .filter(Boolean)
       .join("\n\n");
 
-    type InputPart =
-      | { type: "text"; text: string }
-      | {
-          type: "image";
-          data: string;
-          mime_type: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
-        }
-      | {
-          type: "document";
-          data: string;
-          mime_type: "application/pdf";
-        };
-
     const inputParts: InputPart[] = [{ type: "text", text: userText }];
 
     if (body.whiteboardImage) {
@@ -171,72 +361,103 @@ Guidelines:
       apiVersion: "v1beta",
     });
 
-    const stream = await ai.interactions.create({
-      model: "gemini-4-hydrogen",
-      input: inputParts,
-      system_instruction: systemInstruction,
-      previous_interaction_id: body.previousInteractionId || undefined,
-      generation_config: {
-        thinking_level: thinkingLevel,
-      },
-      stream: true,
-    });
-
+    const modelChain = buildModelChain(thinkingLevel);
     const encoder = new TextEncoder();
 
     const readable = new ReadableStream({
       async start(controller) {
+        const errors: string[] = [];
+        let succeeded = false;
+
         try {
-          for await (const event of stream) {
-            if (event.event_type === "interaction.created") {
-              controller.enqueue(
-                encoder.encode(
-                  `data: ${JSON.stringify({
-                    type: "meta",
-                    interactionId: event.interaction?.id,
-                  })}\n\n`
-                )
+          for (let i = 0; i < modelChain.length; i++) {
+            const candidateModel = modelChain[i];
+            let hasStreamedOutput = false;
+
+            try {
+              const gen = streamModelAttempt(
+                ai,
+                candidateModel,
+                inputParts,
+                systemInstruction,
+                thinkingLevel,
+                body.previousInteractionId
               );
-            } else if (event.event_type === "step.delta") {
-              if (event.delta?.type === "text" && event.delta.text) {
-                controller.enqueue(
-                  encoder.encode(
-                    `data: ${JSON.stringify({
-                      type: "delta",
-                      text: event.delta.text,
-                    })}\n\n`
-                  )
-                );
+
+              for await (const evt of gen) {
+                if (evt.kind === "meta") {
+                  controller.enqueue(
+                    encoder.encode(
+                      `data: ${JSON.stringify({
+                        type: "meta",
+                        model: evt.model,
+                        interactionId: evt.interactionId,
+                      })}\n\n`
+                    )
+                  );
+                } else if (evt.kind === "delta") {
+                  hasStreamedOutput = true;
+                  controller.enqueue(
+                    encoder.encode(
+                      `data: ${JSON.stringify({
+                        type: "delta",
+                        text: evt.text,
+                      })}\n\n`
+                    )
+                  );
+                } else if (evt.kind === "done") {
+                  controller.enqueue(
+                    encoder.encode(
+                      `data: ${JSON.stringify({
+                        type: "done",
+                        model: candidateModel,
+                        interactionId: evt.interactionId,
+                      })}\n\n`
+                    )
+                  );
+                }
               }
-            } else if (event.event_type === "interaction.completed") {
-              controller.enqueue(
-                encoder.encode(
-                  `data: ${JSON.stringify({
-                    type: "done",
-                    interactionId: event.interaction?.id,
-                  })}\n\n`
-                )
-              );
-            } else if (event.event_type === "error") {
-              controller.enqueue(
-                encoder.encode(
-                  `data: ${JSON.stringify({
-                    type: "error",
-                    error: event.error?.message || "AI stream error",
-                  })}\n\n`
-                )
-              );
+
+              succeeded = true;
+              break;
+            } catch (attemptErr) {
+              const { message } = getErrorInfo(attemptErr);
+              errors.push(`${candidateModel}: ${message}`);
+              console.warn(`[Meet Master AI fallback] ${candidateModel} failed:`, message);
+
+              // Do not retry/switch models if text already reached the user mid-stream
+              if (hasStreamedOutput) {
+                throw attemptErr;
+              }
+
+              const { retryable, isTransient } = isRetryableModelError(attemptErr);
+              if (!retryable && i === modelChain.length - 1) {
+                throw attemptErr;
+              }
+
+              if (i < modelChain.length - 1) {
+                if (isTransient) {
+                  await sleep(500);
+                }
+                continue;
+              }
             }
           }
-        } catch (streamErr) {
+
+          if (!succeeded) {
+            throw new Error(
+              `All Gemini models are currently unavailable (${errors[errors.length - 1] || "please try again shortly"}). Please retry in a few seconds.`
+            );
+          }
+        } catch (finalErr) {
+          const { message } = getErrorInfo(finalErr);
           controller.enqueue(
             encoder.encode(
               `data: ${JSON.stringify({
                 type: "error",
                 error:
-                  streamErr instanceof Error
-                    ? streamErr.message
-                    : "Meet Master AI streaming interrupted.",
+                  message ||
+                  "All AI models are temporarily busy or unreachable. Please verify GEMINI_API_KEY and retry.",
               })}\n\n`
             )
           );

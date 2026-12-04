@@ -7,22 +7,34 @@ import type {
   WhiteboardBackground,
   WhiteboardPage,
   WhiteboardStroke,
+  WhiteboardTextStyle,
   WhiteboardTool,
 } from "@/types/socket";
 import {
-  Pen,
-  Highlighter,
-  Eraser,
-  Minus,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowUpRight,
-  Square,
+  Bold,
+  Check,
   Circle,
-  Type,
-  Undo2,
-  Redo2,
-  Trash2,
+  Copy,
   Download,
+  Eraser,
+  GripHorizontal,
+  Highlighter,
+  Italic,
+  List,
+  Minus,
+  Pen,
   Plus,
+  Redo2,
+  Square,
+  Strikethrough,
+  Trash2,
+  Type,
+  Underline,
+  Undo2,
   X,
 } from "lucide-react";
 
@@ -34,6 +46,8 @@ interface CollaborativeWhiteboardProps {
   background: WhiteboardBackground;
   selfMateId: string;
   onEmitStroke: (stroke: WhiteboardStroke) => void;
+  onUpdateStroke: (stroke: WhiteboardStroke) => void;
+  onDeleteStroke: (strokeId: string) => void;
   onUndo: (pageId: string) => void;
   onRedo: (pageId: string) => void;
   onClearPage: (pageId: string) => void;
@@ -57,6 +71,198 @@ const PALETTE = [
   "#52525B",
   "#09090B",
 ];
+
+const TEXT_COLOR_SWATCHES = [
+  "#F5F5F7",
+  "#09090B",
+  "#EF233C",
+  "#FACC15",
+  "#38BDF8",
+  "#4ADE80",
+];
+
+const HIGHLIGHT_SWATCHES = [
+  { label: "None", value: "" },
+  { label: "Gold", value: "rgba(250, 204, 21, 0.34)" },
+  { label: "Red", value: "rgba(239, 35, 60, 0.3)" },
+  { label: "Sky", value: "rgba(56, 189, 248, 0.28)" },
+  { label: "Green", value: "rgba(74, 222, 128, 0.28)" },
+];
+
+const FONT_SIZES = [14, 18, 22, 28, 36, 48];
+
+const FONT_STACK_CSS: Record<"sans" | "serif" | "mono", string> = {
+  sans: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
+  serif: 'Georgia, "Times New Roman", serif',
+  mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+};
+
+function getNormalizedTextStyle(stroke: WhiteboardStroke): Required<WhiteboardTextStyle> {
+  const ts = stroke.textStyle;
+  return {
+    fontFamily: ts?.fontFamily ?? "sans",
+    fontSize: ts?.fontSize ?? Math.max(16, Math.min(48, Math.round(stroke.width * 5))),
+    bold: ts?.bold ?? false,
+    italic: ts?.italic ?? false,
+    underline: ts?.underline ?? false,
+    strikethrough: ts?.strikethrough ?? false,
+    highlightColor: ts?.highlightColor ?? "",
+    align: ts?.align ?? "left",
+    bulletList: ts?.bulletList ?? false,
+    boxWidth: ts?.boxWidth ?? 340,
+  };
+}
+
+function buildCanvasFont(style: Required<WhiteboardTextStyle>): string {
+  const fontStyle = style.italic ? "italic" : "normal";
+  const fontWeight = style.bold ? "700" : "400";
+  const family = FONT_STACK_CSS[style.fontFamily] || FONT_STACK_CSS.sans;
+  return `${fontStyle} ${fontWeight} ${style.fontSize}px ${family}`;
+}
+
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  rawText: string,
+  maxTextWidth: number,
+  bulletList: boolean
+): string[] {
+  const paragraphs = rawText.split("\n");
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const prefixed = bulletList ? `• ${para}` : para;
+    if (!prefixed) {
+      lines.push("");
+      continue;
+    }
+
+    const words = prefixed.split(/(\s+)/);
+    let currentLine = "";
+
+    for (const token of words) {
+      if (!token) continue;
+      const testLine = currentLine + token;
+      if (ctx.measureText(testLine).width <= maxTextWidth || currentLine === "") {
+        if (ctx.measureText(testLine).width <= maxTextWidth) {
+          currentLine = testLine;
+        } else {
+          // Break ultra-long word across width cleanly
+          for (const ch of token) {
+            if (ctx.measureText(currentLine + ch).width > maxTextWidth && currentLine !== "") {
+              lines.push(currentLine);
+              currentLine = ch;
+            } else {
+              currentLine += ch;
+            }
+          }
+        }
+      } else {
+        lines.push(currentLine.trimEnd());
+        currentLine = token.trimStart();
+      }
+    }
+
+    if (currentLine !== "" || paragraphs.length === 1) {
+      lines.push(currentLine);
+    }
+  }
+
+  return lines.length > 0 ? lines : [""];
+}
+
+function renderTextAnnotation(
+  ctx: CanvasRenderingContext2D,
+  stroke: WhiteboardStroke
+): void {
+  if (!stroke.start || !stroke.text) return;
+  const style = getNormalizedTextStyle(stroke);
+  const paddingX = 6;
+  const paddingY = 4;
+  const lineHeight = style.fontSize * 1.35;
+  const innerWidth = Math.max(40, style.boxWidth - paddingX * 2);
+
+  ctx.save();
+  ctx.font = buildCanvasFont(style);
+  ctx.textBaseline = "top";
+  ctx.textAlign = style.align;
+
+  const lines = wrapTextLines(ctx, stroke.text, innerWidth, style.bulletList);
+  const totalHeight = lines.length * lineHeight + paddingY * 2;
+
+  if (style.highlightColor) {
+    ctx.fillStyle = style.highlightColor;
+    ctx.fillRect(stroke.start.x, stroke.start.y, style.boxWidth, totalHeight);
+  }
+
+  const drawX =
+    style.align === "left"
+      ? stroke.start.x + paddingX
+      : style.align === "center"
+      ? stroke.start.x + style.boxWidth / 2
+      : stroke.start.x + style.boxWidth - paddingX;
+
+  ctx.fillStyle = stroke.color;
+  ctx.strokeStyle = stroke.color;
+  ctx.lineWidth = Math.max(1.2, style.fontSize * 0.065);
+
+  lines.forEach((line, idx) => {
+    const y = stroke.start!.y + paddingY + idx * lineHeight;
+    ctx.fillText(line, drawX, y);
+
+    if ((style.underline || style.strikethrough) && line.length > 0) {
+      const textWidth = ctx.measureText(line).width;
+      const lineStartX =
+        style.align === "left"
+          ? drawX
+          : style.align === "center"
+          ? drawX - textWidth / 2
+          : drawX - textWidth;
+
+      if (style.underline) {
+        const uy = y + style.fontSize * 1.04;
+        ctx.beginPath();
+        ctx.moveTo(lineStartX, uy);
+        ctx.lineTo(lineStartX + textWidth, uy);
+        ctx.stroke();
+      }
+      if (style.strikethrough) {
+        const sy = y + style.fontSize * 0.56;
+        ctx.beginPath();
+        ctx.moveTo(lineStartX, sy);
+        ctx.lineTo(lineStartX + textWidth, sy);
+        ctx.stroke();
+      }
+    }
+  });
+
+  ctx.restore();
+}
+
+function measureTextAnnotationBounds(
+  ctx: CanvasRenderingContext2D,
+  stroke: WhiteboardStroke
+): { x: number; y: number; width: number; height: number } | null {
+  if (!stroke.start || !stroke.text) return null;
+  const style = getNormalizedTextStyle(stroke);
+  const paddingX = 6;
+  const paddingY = 4;
+  const lineHeight = style.fontSize * 1.35;
+  ctx.save();
+  ctx.font = buildCanvasFont(style);
+  const lines = wrapTextLines(
+    ctx,
+    stroke.text,
+    Math.max(40, style.boxWidth - paddingX * 2),
+    style.bulletList
+  );
+  ctx.restore();
+  return {
+    x: stroke.start.x,
+    y: stroke.start.y,
+    width: style.boxWidth,
+    height: Math.max(style.fontSize * 1.6, lines.length * lineHeight + paddingY * 2),
+  };
+}
 
 function drawBackground(
   ctx: CanvasRenderingContext2D,
@@ -98,6 +304,11 @@ function renderStroke(
   stroke: WhiteboardStroke,
   bg: WhiteboardBackground
 ): void {
+  if (stroke.tool === "text") {
+    renderTextAnnotation(ctx, stroke);
+    return;
+  }
+
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -172,12 +383,14 @@ function renderStroke(
     ctx.beginPath();
     ctx.ellipse(cx, cy, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
     ctx.stroke();
-  } else if (stroke.tool === "text" && stroke.start && stroke.text) {
-    ctx.font = `600 ${Math.max(16, stroke.width * 4)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText(stroke.text, stroke.start.x, stroke.start.y);
   }
 
   ctx.restore();
+}
+
+interface EditingAnnotationState {
+  stroke: WhiteboardStroke;
+  isNew: boolean;
 }
 
 interface WhiteboardPageCanvasProps {
@@ -194,6 +407,8 @@ interface WhiteboardPageCanvasProps {
   registerCanvas: (pageId: string, el: HTMLCanvasElement | null) => void;
   onActivatePage: (pageId: string) => void;
   onEmitStroke: (stroke: WhiteboardStroke) => void;
+  onUpdateStroke: (stroke: WhiteboardStroke) => void;
+  onDeleteStroke: (strokeId: string) => void;
   onClearPage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
 }
@@ -212,12 +427,24 @@ function WhiteboardPageCanvas({
   registerCanvas,
   onActivatePage,
   onEmitStroke,
+  onUpdateStroke,
+  onDeleteStroke,
   onClearPage,
   onDeletePage,
 }: WhiteboardPageCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
+  const [editing, setEditing] = useState<EditingAnnotationState | null>(null);
+  const [displayScale, setDisplayScale] = useState(1);
   const isDrawingRef = useRef(false);
+  const dragModeRef = useRef<
+    | { kind: "move"; startClientX: number; startClientY: number; origX: number; origY: number }
+    | { kind: "resize"; startClientX: number; origW: number }
+    | null
+  >(null);
+  const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setRefs = useCallback(
     (el: HTMLCanvasElement | null) => {
@@ -228,20 +455,64 @@ function WhiteboardPageCanvas({
   );
 
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateScale = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) {
+        setDisplayScale(rect.width / LOGICAL_W);
+      }
+    };
+    updateScale();
+    const ro = new ResizeObserver(updateScale);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Cancel active editor if its underlying stroke was deleted/cleared remotely
+  useEffect(() => {
+    if (editing && !editing.isNew) {
+      const stillExists = pageStrokes.some((s) => s.id === editing.stroke.id);
+      if (!stillExists) {
+        setEditing(null);
+      }
+    }
+  }, [pageStrokes, editing]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!ctx) return;
 
     drawBackground(ctx, background);
     for (const s of pageStrokes) {
+      if (editing && s.id === editing.stroke.id) continue;
       renderStroke(ctx, s, background);
     }
     if (draftStroke) {
       renderStroke(ctx, draftStroke, background);
     }
-  }, [pageStrokes, draftStroke, background]);
+  }, [pageStrokes, draftStroke, background, editing]);
 
-  const toLogicalPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point2D => {
+  // Focus and auto-size inline textarea when annotation editor opens/changes
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.max(28, ta.scrollHeight)}px`;
+  }, [editing?.stroke.text, editing?.stroke.textStyle?.fontSize, editing?.stroke.textStyle?.boxWidth, displayScale]);
+
+  useEffect(() => {
+    if (editing) {
+      setTimeout(() => {
+        textareaRef.current?.focus();
+      }, 0);
+    }
+  }, [editing?.stroke.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toLogicalPoint = (
+    e: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>
+  ): Point2D => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     return {
@@ -250,24 +521,166 @@ function WhiteboardPageCanvas({
     };
   };
 
+  const findTextAtPoint = (pt: Point2D): WhiteboardStroke | null => {
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return null;
+    for (let i = pageStrokes.length - 1; i >= 0; i--) {
+      const s = pageStrokes[i];
+      if (s.tool !== "text") continue;
+      const bounds = measureTextAnnotationBounds(ctx, s);
+      if (
+        bounds &&
+        pt.x >= bounds.x - 8 &&
+        pt.x <= bounds.x + bounds.width + 8 &&
+        pt.y >= bounds.y - 8 &&
+        pt.y <= bounds.y + bounds.height + 8
+      ) {
+        return s;
+      }
+    }
+    return null;
+  };
+
+  const commitEditing = useCallback(
+    (current: EditingAnnotationState | null) => {
+      if (!current) return;
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      const trimmed = current.stroke.text?.trimEnd() || "";
+      if (!trimmed.trim()) {
+        if (!current.isNew) {
+          onDeleteStroke(current.stroke.id);
+        }
+        setEditing(null);
+        return;
+      }
+      const finalized: WhiteboardStroke = {
+        ...current.stroke,
+        text: trimmed,
+      };
+      if (current.isNew) {
+        onEmitStroke(finalized);
+      } else {
+        onUpdateStroke(finalized);
+      }
+      setEditing(null);
+    },
+    [onDeleteStroke, onEmitStroke, onUpdateStroke]
+  );
+
+  const scheduleLiveUpdate = (nextState: EditingAnnotationState) => {
+    if (nextState.isNew) return;
+    if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+    syncTimeoutRef.current = setTimeout(() => {
+      onUpdateStroke(nextState.stroke);
+    }, 90);
+  };
+
+  const updateEditingStroke = (
+    updater: (prev: WhiteboardStroke) => WhiteboardStroke,
+    syncImmediately = false
+  ) => {
+    setEditing((prev) => {
+      if (!prev) return null;
+      const nextStroke = updater(prev.stroke);
+      let isNew = prev.isNew;
+      if (isNew && syncImmediately && nextStroke.text?.trim()) {
+        onEmitStroke(nextStroke);
+        isNew = false;
+      } else if (!isNew) {
+        if (syncImmediately) {
+          onUpdateStroke(nextStroke);
+        } else {
+          scheduleLiveUpdate({ stroke: nextStroke, isNew: false });
+        }
+      }
+      return { stroke: nextStroke, isNew };
+    });
+  };
+
+  const updateTextStyle = (
+    patch: Partial<WhiteboardTextStyle>,
+    syncImmediately = true
+  ) => {
+    updateEditingStroke(
+      (prev) => ({
+        ...prev,
+        textStyle: {
+          ...getNormalizedTextStyle(prev),
+          ...patch,
+        },
+      }),
+      syncImmediately
+    );
+  };
+
+  const openExistingText = (stroke: WhiteboardStroke) => {
+    if (editing && editing.stroke.id !== stroke.id) {
+      commitEditing(editing);
+    }
+    setEditing({
+      stroke: {
+        ...stroke,
+        textStyle: getNormalizedTextStyle(stroke),
+      },
+      isNew: false,
+    });
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     onActivatePage(page.id);
     const pt = toLogicalPoint(e);
 
+    if (editing) {
+      commitEditing(editing);
+      if (tool !== "text") return;
+    }
+
     if (tool === "text") {
-      const text = window.prompt("Enter annotation text:");
-      if (text && text.trim()) {
-        onEmitStroke({
+      const hit = findTextAtPoint(pt);
+      if (hit) {
+        openExistingText(hit);
+        return;
+      }
+
+      const defaultColor =
+        background === "chalkboard" && color === "#09090B"
+          ? "#F5F5F7"
+          : background !== "chalkboard" && color === "#F5F5F7"
+          ? "#09090B"
+          : color;
+
+      const boxWidth = 340;
+      const spawnX = Math.max(12, Math.min(LOGICAL_W - boxWidth - 12, pt.x));
+      const spawnY = Math.max(12, Math.min(LOGICAL_H - 64, pt.y - 12));
+
+      setEditing({
+        isNew: true,
+        stroke: {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           pageId: page.id,
           tool: "text",
-          color,
+          color: defaultColor,
           width,
-          start: pt,
-          text: text.trim(),
+          start: { x: spawnX, y: spawnY },
+          text: "",
+          textStyle: {
+            fontFamily: "sans",
+            fontSize: 22,
+            bold: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            highlightColor: "",
+            align: "left",
+            bulletList: false,
+            boxWidth,
+          },
           authorMateId: selfMateId,
-        });
-      }
+        },
+      });
       return;
     }
 
@@ -290,6 +703,15 @@ function WhiteboardPageCanvas({
       base.end = pt;
     }
     setDraftStroke(base);
+  };
+
+  const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const pt = toLogicalPoint(e);
+    const hit = findTextAtPoint(pt);
+    if (hit) {
+      onActivatePage(page.id);
+      openExistingText(hit);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -320,6 +742,71 @@ function WhiteboardPageCanvas({
     setDraftStroke(null);
   };
 
+  // Drag-to-move and horizontal resize handlers for active inline text box
+  useEffect(() => {
+    const handleWindowMove = (e: PointerEvent) => {
+      const mode = dragModeRef.current;
+      if (!mode || !canvasRef.current) return;
+      const rect = canvasRef.current.getBoundingClientRect();
+      const scaleX = LOGICAL_W / Math.max(1, rect.width);
+      const scaleY = LOGICAL_H / Math.max(1, rect.height);
+
+      if (mode.kind === "move") {
+        const dx = (e.clientX - mode.startClientX) * scaleX;
+        const dy = (e.clientY - mode.startClientY) * scaleY;
+        updateEditingStroke(
+          (prev) => {
+            const boxW = getNormalizedTextStyle(prev).boxWidth;
+            return {
+              ...prev,
+              start: {
+                x: Math.max(0, Math.min(LOGICAL_W - Math.min(boxW, 180), mode.origX + dx)),
+                y: Math.max(0, Math.min(LOGICAL_H - 40, mode.origY + dy)),
+              },
+            };
+          },
+          false
+        );
+      } else if (mode.kind === "resize") {
+        const dx = (e.clientX - mode.startClientX) * scaleX;
+        updateEditingStroke(
+          (prev) => ({
+            ...prev,
+            textStyle: {
+              ...getNormalizedTextStyle(prev),
+              boxWidth: Math.max(140, Math.min(LOGICAL_W - (prev.start?.x ?? 0) - 8, mode.origW + dx)),
+            },
+          }),
+          false
+        );
+      }
+    };
+
+    const handleWindowUp = () => {
+      if (!dragModeRef.current) return;
+      dragModeRef.current = null;
+      setEditing((prev) => {
+        if (prev && !prev.isNew) {
+          onUpdateStroke(prev.stroke);
+        }
+        return prev;
+      });
+    };
+
+    window.addEventListener("pointermove", handleWindowMove);
+    window.addEventListener("pointerup", handleWindowUp);
+    return () => {
+      window.removeEventListener("pointermove", handleWindowMove);
+      window.removeEventListener("pointerup", handleWindowUp);
+    };
+  }, [onUpdateStroke]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeEditStyle = editing ? getNormalizedTextStyle(editing.stroke) : null;
+  const activeStart = editing?.stroke.start ?? { x: 0, y: 0 };
+  const toolbarBelow = activeStart.y < 145;
+
+  const textOverlays = pageStrokes.filter((s) => s.tool === "text" && s.start && s.text);
+
   return (
     <div className="w-full max-w-5xl mx-auto space-y-2">
       {/* Page Header Strip */}
@@ -333,7 +820,7 @@ function WhiteboardPageCanvas({
             PAGE {String(index + 1).padStart(2, "0")}
           </span>
           <span className="font-mono text-[10px] text-[#5E5E69]">
-            {pageStrokes.length} {pageStrokes.length === 1 ? "stroke" : "strokes"}
+            {pageStrokes.length} {pageStrokes.length === 1 ? "item" : "items"}
           </span>
           {isActive && (
             <span className="px-1.5 py-0.5 rounded bg-[#EF233C]/15 border border-[#EF233C]/40 font-mono text-[9px] uppercase tracking-wider text-[#EF233C]">
@@ -345,7 +832,10 @@ function WhiteboardPageCanvas({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => onClearPage(page.id)}
+            onClick={() => {
+              setEditing(null);
+              onClearPage(page.id);
+            }}
             className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-[#1B1B21] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9] hover:text-[#F5F5F7] transition-colors"
             title={`Clear Page ${index + 1}`}
           >
@@ -369,23 +859,424 @@ function WhiteboardPageCanvas({
         </div>
       </div>
 
-      {/* Canvas Sheet */}
+      {/* Canvas Sheet + Inline Rich-Text Layer */}
       <div
-        className={`rounded-xl overflow-hidden transition-colors border ${isActive
-          ? "border-[#EF233C]/45 shadow-ember-rim"
-          : "border-white/[0.08]"
-          }`}
+        ref={containerRef}
+        className={`relative rounded-xl overflow-visible transition-colors border ${
+          isActive ? "border-[#EF233C]/45 shadow-ember-rim" : "border-white/[0.08]"
+        }`}
       >
-        <canvas
-          ref={setRefs}
-          width={LOGICAL_W}
-          height={LOGICAL_H}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={finishStroke}
-          onPointerCancel={finishStroke}
-          className="w-full h-auto block aspect-video cursor-crosshair touch-none"
-        />
+        <div className="rounded-xl overflow-hidden">
+          <canvas
+            ref={setRefs}
+            width={LOGICAL_W}
+            height={LOGICAL_H}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishStroke}
+            onPointerCancel={finishStroke}
+            onDoubleClick={handleCanvasDoubleClick}
+            className={`w-full h-auto block aspect-video touch-none ${
+              tool === "text" ? "cursor-text" : "cursor-crosshair"
+            }`}
+          />
+        </div>
+
+        {/* Clickable selection targets when Text tool is active (never blocks drawing tools) */}
+        {tool === "text" &&
+          textOverlays.map((st) => {
+            if (editing?.stroke.id === st.id) return null;
+            const style = getNormalizedTextStyle(st);
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onActivatePage(page.id);
+                  if (editing) commitEditing(editing);
+                  openExistingText(st);
+                }}
+                style={{
+                  left: `${((st.start?.x ?? 0) / LOGICAL_W) * 100}%`,
+                  top: `${((st.start?.y ?? 0) / LOGICAL_H) * 100}%`,
+                  width: `${(style.boxWidth / LOGICAL_W) * 100}%`,
+                  minHeight: `${Math.max(28, style.fontSize * 1.6 * displayScale)}px`,
+                }}
+                className="absolute z-10 rounded border border-dashed border-transparent hover:border-[#FACC15]/60 bg-transparent transition-colors cursor-text text-left"
+                title="Click to edit or format annotation"
+                aria-label="Edit text annotation"
+              />
+            );
+          })}
+
+        {/* Active Inline Google-Docs-Style Editor + Floating Toolbar */}
+        {editing && activeEditStyle && (
+          <div
+            style={{
+              left: `${(activeStart.x / LOGICAL_W) * 100}%`,
+              top: `${(activeStart.y / LOGICAL_H) * 100}%`,
+              width: `${(activeEditStyle.boxWidth / LOGICAL_W) * 100}%`,
+            }}
+            className="absolute z-30"
+          >
+            {/* Floating Google-Docs Formatting Toolbar */}
+            <div
+              onMouseDown={(e) => {
+                const target = e.target as HTMLElement;
+                if (target.tagName !== "SELECT" && target.tagName !== "OPTION") {
+                  e.preventDefault();
+                }
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{
+                bottom: toolbarBelow ? "auto" : "calc(100% + 8px)",
+                top: toolbarBelow ? "calc(100% + 8px)" : "auto",
+              }}
+              className="absolute left-0 z-40 w-max max-w-[min(90vw,560px)] rounded-xl bg-[#141418]/95 backdrop-blur-md border border-white/[0.14] shadow-2xl p-1.5 flex flex-wrap items-center gap-1"
+            >
+              {/* Drag Grab Handle */}
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  dragModeRef.current = {
+                    kind: "move",
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    origX: activeStart.x,
+                    origY: activeStart.y,
+                  };
+                }}
+                className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21] cursor-grab active:cursor-grabbing"
+                title="Drag to move annotation"
+              >
+                <GripHorizontal className="w-3.5 h-3.5" />
+              </div>
+
+              {/* Font Family */}
+              <select
+                value={activeEditStyle.fontFamily}
+                onChange={(e) =>
+                  updateTextStyle({
+                    fontFamily: e.target.value as "sans" | "serif" | "mono",
+                  })
+                }
+                className="px-1.5 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.1] text-[11px] text-[#F5F5F7] focus:outline-none"
+                title="Font family"
+              >
+                <option value="sans">Sans</option>
+                <option value="serif">Serif</option>
+                <option value="mono">Mono</option>
+              </select>
+
+              {/* Font Size */}
+              <select
+                value={activeEditStyle.fontSize}
+                onChange={(e) =>
+                  updateTextStyle({ fontSize: Number(e.target.value) })
+                }
+                className="px-1.5 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.1] font-mono text-[11px] text-[#F5F5F7] focus:outline-none"
+                title="Font size"
+              >
+                {FONT_SIZES.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}px
+                  </option>
+                ))}
+              </select>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Bold / Italic / Underline / Strikethrough */}
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ bold: !activeEditStyle.bold })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.bold
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Bold (Ctrl+B)"
+                aria-label="Bold"
+              >
+                <Bold className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ italic: !activeEditStyle.italic })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.italic
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Italic (Ctrl+I)"
+                aria-label="Italic"
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextStyle({ underline: !activeEditStyle.underline })
+                }
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.underline
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Underline (Ctrl+U)"
+                aria-label="Underline"
+              >
+                <Underline className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextStyle({ strikethrough: !activeEditStyle.strikethrough })
+                }
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.strikethrough
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Strikethrough"
+                aria-label="Strikethrough"
+              >
+                <Strikethrough className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Alignment & Bullet List */}
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ align: "left" })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.align === "left"
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Align Left"
+                aria-label="Align Left"
+              >
+                <AlignLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ align: "center" })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.align === "center"
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Align Center"
+                aria-label="Align Center"
+              >
+                <AlignCenter className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ align: "right" })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.align === "right"
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Align Right"
+                aria-label="Align Right"
+              >
+                <AlignRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextStyle({ bulletList: !activeEditStyle.bulletList })
+                }
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.bulletList
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Bullet List"
+                aria-label="Bullet List"
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Text Color Swatches */}
+              <div className="flex items-center gap-1 px-0.5" title="Text color">
+                {TEXT_COLOR_SWATCHES.map((tc) => (
+                  <button
+                    key={tc}
+                    type="button"
+                    onClick={() =>
+                      updateEditingStroke((prev) => ({ ...prev, color: tc }), true)
+                    }
+                    style={{ backgroundColor: tc }}
+                    className={`w-3.5 h-3.5 rounded-full border transition-transform ${
+                      editing.stroke.color === tc
+                        ? "border-[#FACC15] scale-125"
+                        : "border-white/25"
+                    }`}
+                    aria-label={`Text color ${tc}`}
+                  />
+                ))}
+              </div>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Highlight Swatches */}
+              <div className="flex items-center gap-1 px-0.5" title="Highlight color">
+                {HIGHLIGHT_SWATCHES.map((hl) => (
+                  <button
+                    key={hl.label}
+                    type="button"
+                    onClick={() => updateTextStyle({ highlightColor: hl.value })}
+                    style={{
+                      backgroundColor: hl.value || "transparent",
+                    }}
+                    className={`w-3.5 h-3.5 rounded border text-[8px] flex items-center justify-center ${
+                      activeEditStyle.highlightColor === hl.value
+                        ? "border-[#FACC15] scale-110"
+                        : "border-white/25"
+                    }`}
+                    title={`Highlight: ${hl.label}`}
+                    aria-label={`Highlight ${hl.label}`}
+                  >
+                    {!hl.value && <span className="text-[#5E5E69]">×</span>}
+                  </button>
+                ))}
+              </div>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Duplicate / Delete / Commit */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!editing.stroke.text?.trim()) return;
+                  const clone: WhiteboardStroke = {
+                    ...editing.stroke,
+                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    start: {
+                      x: Math.min(LOGICAL_W - activeEditStyle.boxWidth - 10, activeStart.x + 24),
+                      y: Math.min(LOGICAL_H - 60, activeStart.y + 24),
+                    },
+                  };
+                  commitEditing(editing);
+                  onEmitStroke(clone);
+                  openExistingText(clone);
+                }}
+                className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                title="Duplicate annotation"
+                aria-label="Duplicate annotation"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = editing.stroke.id;
+                  const wasNew = editing.isNew;
+                  setEditing(null);
+                  if (!wasNew) onDeleteStroke(id);
+                }}
+                className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#EF233C] hover:bg-[#1B1B21]"
+                title="Delete annotation"
+                aria-label="Delete annotation"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => commitEditing(editing)}
+                className="p-1.5 rounded-lg bg-[#EF233C] text-white hover:bg-[#DC2626]"
+                title="Done (Ctrl+Enter)"
+                aria-label="Done editing"
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Editable Box Frame */}
+            <div
+              style={{
+                backgroundColor: activeEditStyle.highlightColor || "transparent",
+              }}
+              className="relative rounded-md border border-[#FACC15]/80 shadow-[0_0_0_1px_rgba(250,204,21,0.25)]"
+            >
+              <textarea
+                ref={textareaRef}
+                value={editing.stroke.text || ""}
+                placeholder={
+                  activeEditStyle.bulletList ? "• Type bullet note..." : "Type note..."
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateEditingStroke((prev) => ({ ...prev, text: val }), false);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+                    e.preventDefault();
+                    updateTextStyle({ bold: !activeEditStyle.bold });
+                  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") {
+                    e.preventDefault();
+                    updateTextStyle({ italic: !activeEditStyle.italic });
+                  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "u") {
+                    e.preventDefault();
+                    updateTextStyle({ underline: !activeEditStyle.underline });
+                  } else if (
+                    ((e.ctrlKey || e.metaKey) && e.key === "Enter") ||
+                    e.key === "Escape"
+                  ) {
+                    e.preventDefault();
+                    commitEditing(editing);
+                  }
+                }}
+                onBlur={() => commitEditing(editing)}
+                style={{
+                  fontFamily: FONT_STACK_CSS[activeEditStyle.fontFamily],
+                  fontSize: `${Math.max(10, activeEditStyle.fontSize * displayScale)}px`,
+                  fontWeight: activeEditStyle.bold ? 700 : 400,
+                  fontStyle: activeEditStyle.italic ? "italic" : "normal",
+                  textDecoration:
+                    [
+                      activeEditStyle.underline ? "underline" : "",
+                      activeEditStyle.strikethrough ? "line-through" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || "none",
+                  textAlign: activeEditStyle.align,
+                  color: editing.stroke.color,
+                  lineHeight: 1.35,
+                  padding: `${4 * displayScale}px ${6 * displayScale}px`,
+                }}
+                className="w-full block bg-transparent resize-none overflow-hidden focus:outline-none whitespace-pre-wrap placeholder:text-[#9E9EA9]/55"
+                rows={1}
+              />
+
+              {/* Right-Edge Horizontal Resize Handle */}
+              <div
+                onMouseDown={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  dragModeRef.current = {
+                    kind: "resize",
+                    startClientX: e.clientX,
+                    origW: activeEditStyle.boxWidth,
+                  };
+                }}
+                className="absolute top-0 -right-1.5 w-3 h-full cursor-ew-resize flex items-center justify-center group"
+                title="Drag to resize text wrap width"
+              >
+                <span className="w-1 h-4 rounded-full bg-[#FACC15] group-hover:scale-125 transition-transform" />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -399,6 +1290,8 @@ export function CollaborativeWhiteboard({
   background,
   selfMateId,
   onEmitStroke,
+  onUpdateStroke,
+  onDeleteStroke,
   onUndo,
   onRedo,
   onClearPage,
@@ -417,7 +1310,6 @@ export function CollaborativeWhiteboard({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const prevPageCountRef = useRef(pages.length);
 
-  // Ensure activePageId stays valid when pages are added/deleted
   useEffect(() => {
     if (!pages.some((p) => p.id === activePageId)) {
       setActivePageId(pages[pages.length - 1]?.id || "page-1");
@@ -464,7 +1356,7 @@ export function CollaborativeWhiteboard({
   /**
    * High-DPI 2x Multi-Page Composite PDF Export:
    * Renders every whiteboard page with its active background, vector strokes,
-   * and Meet-O-Mania footer bar into a crisp landscape PDF.
+   * formatted rich-text annotations, and Meet-O-Mania footer bar into a crisp PDF.
    */
   const handleDownloadPdf = () => {
     const scale = 2;
@@ -504,14 +1396,12 @@ export function CollaborativeWhiteboard({
       ctx.clearRect(0, 0, offscreen.width, offscreen.height);
       ctx.scale(scale, scale);
 
-      // 1. Paint opaque background & strokes for this page
       drawBackground(ctx, background);
       const pageStrokes = strokesByPage.get(page.id) ?? [];
       for (const s of pageStrokes) {
         renderStroke(ctx, s, background);
       }
 
-      // 2. Paint footer bar
       const isDarkBoard = background === "chalkboard";
       ctx.fillStyle = isDarkBoard ? "#070709" : "#F4F4F5";
       ctx.fillRect(0, LOGICAL_H, LOGICAL_W, PDF_FOOTER_H);
@@ -559,7 +1449,6 @@ export function CollaborativeWhiteboard({
     pdf.save(`meet-o-mania-whiteboard-${roomCode}-${stamp}.pdf`);
   };
 
-  // Preserve internal PNG snapshot of active page for Gemini 4 Hydrogen vision
   const handleAskAi = () => {
     const activeCanvas =
       canvasMapRef.current.get(activePageId) ??
@@ -574,15 +1463,15 @@ export function CollaborativeWhiteboard({
     icon: React.ComponentType<{ className?: string }>;
     label: string;
   }[] = [
-      { id: "pen", icon: Pen, label: "Pen" },
-      { id: "highlighter", icon: Highlighter, label: "Highlighter" },
-      { id: "eraser", icon: Eraser, label: "Eraser" },
-      { id: "line", icon: Minus, label: "Line" },
-      { id: "arrow", icon: ArrowUpRight, label: "Arrow" },
-      { id: "rect", icon: Square, label: "Rectangle" },
-      { id: "circle", icon: Circle, label: "Circle" },
-      { id: "text", icon: Type, label: "Text" },
-    ];
+    { id: "pen", icon: Pen, label: "Pen" },
+    { id: "highlighter", icon: Highlighter, label: "Highlighter" },
+    { id: "eraser", icon: Eraser, label: "Eraser" },
+    { id: "line", icon: Minus, label: "Line" },
+    { id: "arrow", icon: ArrowUpRight, label: "Arrow" },
+    { id: "rect", icon: Square, label: "Rectangle" },
+    { id: "circle", icon: Circle, label: "Circle" },
+    { id: "text", icon: Type, label: "Text (Inline Editor)" },
+  ];
 
   return (
     <div className="w-full h-full flex flex-col bg-[#0E0E11] rounded-xl overflow-hidden border border-white/[0.08]">
@@ -595,10 +1484,11 @@ export function CollaborativeWhiteboard({
               <button
                 key={t.id}
                 onClick={() => setTool(t.id)}
-                className={`p-2 rounded-lg text-xs transition-colors ${tool === t.id
-                  ? "bg-[#EF233C] text-white"
-                  : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-                  }`}
+                className={`p-2 rounded-lg text-xs transition-colors ${
+                  tool === t.id
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
                 title={t.label}
                 aria-label={t.label}
               >
@@ -615,8 +1505,9 @@ export function CollaborativeWhiteboard({
                 key={c}
                 onClick={() => setColor(c)}
                 style={{ backgroundColor: c }}
-                className={`w-4 h-4 rounded-full border transition-transform ${color === c ? "border-[#FACC15] scale-125" : "border-white/[0.2]"
-                  }`}
+                className={`w-4 h-4 rounded-full border transition-transform ${
+                  color === c ? "border-[#FACC15] scale-125" : "border-white/[0.2]"
+                }`}
                 title={`Ink ${c}`}
                 aria-label={`Select color ${c}`}
               />
@@ -727,6 +1618,8 @@ export function CollaborativeWhiteboard({
             registerCanvas={registerCanvas}
             onActivatePage={setActivePageId}
             onEmitStroke={onEmitStroke}
+            onUpdateStroke={onUpdateStroke}
+            onDeleteStroke={onDeleteStroke}
             onClearPage={onClearPage}
             onDeletePage={onDeletePage}
           />

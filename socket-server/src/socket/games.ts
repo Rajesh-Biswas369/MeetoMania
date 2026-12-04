@@ -311,31 +311,40 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
     }
   });
 
-  socket.on("game:tt-shoot", (payload: { roomCode: string; aimY?: number }) => {
-    const room = getRoom(payload.roomCode);
-    if (!room || room.tableTennis.status !== "playing") return;
-    const tt = room.tableTennis;
+  socket.on(
+    "game:tt-shoot",
+    (payload: { roomCode: string; aimY?: number; power?: "smash" | "lob" }) => {
+      const room = getRoom(payload.roomCode);
+      if (!room || room.tableTennis.status !== "playing") return;
+      const tt = room.tableTennis;
 
-    let side: 1 | 2 | null = null;
-    if (tt.player1?.socketId === socket.id) side = 1;
-    else if (tt.player2?.socketId === socket.id) side = 2;
-    if (!side) return;
+      let side: 1 | 2 | null = null;
+      if (tt.player1?.socketId === socket.id) side = 1;
+      else if (tt.player2?.socketId === socket.id) side = 2;
+      if (!side) return;
 
-    const now = Date.now();
-    if (side === 1) {
-      tt.p1SwingUntil = now + 180;
-    } else {
-      tt.p2SwingUntil = now + 180;
-    }
+      const now = Date.now();
+      const isLob = payload.power === "lob";
+      const windowMs = isLob ? 260 : 190;
+      if (side === 1) {
+        tt.p1SwingUntil = now + windowMs;
+      } else {
+        tt.p2SwingUntil = now + windowMs;
+      }
 
-    if (now >= tt.servePauseUntil) {
+      // Allow left/right click to immediately release serve pause when serving
+      if (now < tt.servePauseUntil) {
+        tt.servePauseUntil = now;
+      }
+
       const paddleX = side === 1 ? TT_PADDLE_MARGIN : TT_WIDTH - TT_PADDLE_MARGIN;
       const paddleY = side === 1 ? tt.p1Y : tt.p2Y;
       const inHorizontalWindow =
         side === 1
-          ? tt.ballX >= paddleX - 16 && tt.ballX <= paddleX + 95
-          : tt.ballX <= paddleX + 16 && tt.ballX >= paddleX - 95;
-      const inVerticalWindow = Math.abs(tt.ballY - paddleY) <= TT_PADDLE_H / 2 + 34;
+          ? tt.ballX >= paddleX - 18 && tt.ballX <= paddleX + (isLob ? 115 : 95)
+          : tt.ballX <= paddleX + 18 && tt.ballX >= paddleX - (isLob ? 115 : 95);
+      const inVerticalWindow =
+        Math.abs(tt.ballY - paddleY) <= TT_PADDLE_H / 2 + (isLob ? 48 : 34);
 
       if (inHorizontalWindow && inVerticalWindow) {
         const targetX = side === 1 ? TT_WIDTH - TT_PADDLE_MARGIN : TT_PADDLE_MARGIN;
@@ -346,19 +355,21 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
         const dx = targetX - tt.ballX;
         const dy = clampedAimY - tt.ballY;
         const dist = Math.hypot(dx, dy) || 1;
-        const speed = 13.8;
+        const speed = isLob ? 8.2 : 14.2;
         tt.ballVX = (dx / dist) * speed;
-        tt.ballVY = (dy / dist) * speed;
-        tt.ballSpin = Math.max(-1.2, Math.min(1.2, (clampedAimY - paddleY) * 0.012));
+        tt.ballVY = (dy / dist) * speed + (isLob ? -2.2 : 0);
+        tt.ballSpin = isLob
+          ? -0.95
+          : Math.max(-1.2, Math.min(1.2, (clampedAimY - paddleY) * 0.012));
         tt.ballX =
           side === 1
             ? Math.max(tt.ballX, paddleX + 14 + TT_BALL_R)
             : Math.min(tt.ballX, paddleX - 14 - TT_BALL_R);
       }
-    }
 
-    io.to(`room:${room.roomCode}`).emit("game:tt-state", tt);
-  });
+      io.to(`room:${room.roomCode}`).emit("game:tt-state", tt);
+    }
+  );
 
   socket.on(
     "game:bd-seat",
@@ -423,6 +434,7 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
       aimY?: number;
       jump?: boolean;
       swing?: boolean;
+      shotType?: "smash" | "clear";
     }) => {
       const room = getRoom(payload.roomCode);
       if (!room || room.badminton.status !== "playing") return;
@@ -452,21 +464,30 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
         player.swingTimer = 14;
 
         const s = bd.shuttle;
+        if (s.lastHitBy === null && bd.server === side && Date.now() < bd.pointPauseUntil) {
+          bd.pointPauseUntil = Date.now();
+        }
+
         const racketX = player.x + (side === 1 ? 24 : -24);
         const racketY = player.y - 58;
         const dist = Math.hypot(s.x - racketX, s.y - racketY);
 
-        if (dist <= 104 && Date.now() >= bd.pointPauseUntil) {
+        if (dist <= 112 && Date.now() >= bd.pointPauseUntil) {
           const dir = side === 1 ? 1 : -1;
           const aimY =
             typeof payload.aimY === "number" && Number.isFinite(payload.aimY)
               ? Math.max(30, Math.min(BD_FLOOR_Y, payload.aimY))
               : null;
+          const forceClear = payload.shotType === "clear";
           const isJumpingSmash =
-            (player.y < BD_FLOOR_Y - 22 && s.y < BD_NET_TOP_Y + 35) ||
-            (aimY !== null && aimY > 340 && s.y < BD_NET_TOP_Y - 10);
+            !forceClear &&
+            ((player.y < BD_FLOOR_Y - 22 && s.y < BD_NET_TOP_Y + 35) ||
+              (aimY !== null && aimY > 340 && s.y < BD_NET_TOP_Y - 10));
 
-          if (isJumpingSmash) {
+          if (forceClear) {
+            s.vx = dir * 13.8;
+            s.vy = -15.2;
+          } else if (isJumpingSmash) {
             s.vx = dir * 18.5;
             s.vy = 5.5;
           } else if ((aimY !== null && aimY < 190) || s.y < player.y - 78) {

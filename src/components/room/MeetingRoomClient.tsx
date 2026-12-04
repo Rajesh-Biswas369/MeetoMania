@@ -499,6 +499,17 @@ export function MeetingRoomClient({
     const onWbStroke = (stroke: WhiteboardStroke) => {
       setWbStrokes((prev) => [...prev, stroke]);
     };
+    const onWbStrokeUpdate = (stroke: WhiteboardStroke) => {
+      setWbStrokes((prev) => {
+        const exists = prev.some((s) => s.id === stroke.id);
+        return exists
+          ? prev.map((s) => (s.id === stroke.id ? stroke : s))
+          : [...prev, stroke];
+      });
+    };
+    const onWbStrokeDelete = (data: { strokeId: string }) => {
+      setWbStrokes((prev) => prev.filter((s) => s.id !== data.strokeId));
+    };
     const onWbHydrate = (data: {
       pages?: WhiteboardPage[];
       strokes: WhiteboardStroke[];
@@ -536,6 +547,8 @@ export function MeetingRoomClient({
     socket.on("generic-timer:completed", onGenericTimerCompleted);
     socket.on("goals:updated", onGoalsUpdated);
     socket.on("whiteboard:stroke", onWbStroke);
+    socket.on("whiteboard:stroke-update", onWbStrokeUpdate);
+    socket.on("whiteboard:stroke-delete", onWbStrokeDelete);
     socket.on("whiteboard:hydrate", onWbHydrate);
     socket.on("whiteboard:bg", onWbBg);
     socket.on("game:tt-state", onTTState);
@@ -560,6 +573,8 @@ export function MeetingRoomClient({
       socket.off("generic-timer:completed", onGenericTimerCompleted);
       socket.off("goals:updated", onGoalsUpdated);
       socket.off("whiteboard:stroke", onWbStroke);
+      socket.off("whiteboard:stroke-update", onWbStrokeUpdate);
+      socket.off("whiteboard:stroke-delete", onWbStrokeDelete);
       socket.off("whiteboard:hydrate", onWbHydrate);
       socket.off("whiteboard:bg", onWbBg);
       socket.off("game:tt-state", onTTState);
@@ -1061,6 +1076,19 @@ export function MeetingRoomClient({
                     setWbStrokes((prev) => [...prev, stroke]);
                     getSocket().emit("whiteboard:stroke", { roomCode, stroke });
                   }}
+                  onUpdateStroke={(stroke) => {
+                    setWbStrokes((prev) => {
+                      const exists = prev.some((s) => s.id === stroke.id);
+                      return exists
+                        ? prev.map((s) => (s.id === stroke.id ? stroke : s))
+                        : [...prev, stroke];
+                    });
+                    getSocket().emit("whiteboard:stroke-update", { roomCode, stroke });
+                  }}
+                  onDeleteStroke={(strokeId) => {
+                    setWbStrokes((prev) => prev.filter((s) => s.id !== strokeId));
+                    getSocket().emit("whiteboard:stroke-delete", { roomCode, strokeId });
+                  }}
                   onUndo={(pageId) =>
                     getSocket().emit("whiteboard:undo", { roomCode, pageId })
                   }
@@ -1099,8 +1127,8 @@ export function MeetingRoomClient({
                   onMovePaddle={(y) =>
                     getSocket().emit("game:tt-paddle", { roomCode, y })
                   }
-                  onShoot={(aimY) =>
-                    getSocket().emit("game:tt-shoot", { roomCode, aimY })
+                  onShoot={(aimY, power) =>
+                    getSocket().emit("game:tt-shoot", { roomCode, aimY, power })
                   }
                   onClose={() => handleSetStage("none")}
                 />

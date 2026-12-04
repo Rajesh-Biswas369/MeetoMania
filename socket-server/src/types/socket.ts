@@ -80,6 +80,19 @@ export interface WhiteboardPage {
   title: string;
 }
 
+export interface WhiteboardTextStyle {
+  fontFamily?: "sans" | "serif" | "mono";
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  highlightColor?: string;
+  align?: "left" | "center" | "right";
+  bulletList?: boolean;
+  boxWidth?: number;
+}
+
 export interface WhiteboardStroke {
   id: string;
   pageId?: string;
@@ -90,6 +103,7 @@ export interface WhiteboardStroke {
   start?: Point2D;
   end?: Point2D;
   text?: string;
+  textStyle?: WhiteboardTextStyle;
   authorMateId: string;
 }
 

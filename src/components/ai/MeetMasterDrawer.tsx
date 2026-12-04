@@ -63,6 +63,7 @@ export function MeetMasterDrawer({
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [attachments, setAttachments] = useState<AttachmentFile[]>([]);
   const [streaming, setStreaming] = useState(false);
+  const [activeModel, setActiveModel] = useState("gemini-2.5-flash");
   const [interactionId, setInteractionId] = useState<string | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -195,8 +196,9 @@ export function MeetMasterDrawer({
 
           try {
             const evt = JSON.parse(payloadStr);
-            if (evt.type === "meta" && evt.interactionId) {
-              setInteractionId(evt.interactionId);
+            if (evt.type === "meta") {
+              if (evt.model) setActiveModel(evt.model);
+              if (evt.interactionId) setInteractionId(evt.interactionId);
             } else if (evt.type === "delta" && evt.text) {
               setMessages((prev) =>
                 prev.map((m) =>
@@ -205,8 +207,9 @@ export function MeetMasterDrawer({
                     : m
                 )
               );
-            } else if (evt.type === "done" && evt.interactionId) {
-              setInteractionId(evt.interactionId);
+            } else if (evt.type === "done") {
+              if (evt.model) setActiveModel(evt.model);
+              if (evt.interactionId) setInteractionId(evt.interactionId);
             } else if (evt.type === "error") {
               throw new Error(evt.error || "Streaming error");
             }
@@ -267,7 +270,9 @@ export function MeetMasterDrawer({
           <h3 className="text-sm font-bold text-[#F5F5F7] tracking-tight">
             Meet Master AI
           </h3>
-          <p className="font-mono text-[10px] text-[#FACC15]/80">gemini-4-hydrogen</p>
+          <p className="font-mono text-[10px] text-[#FACC15]/80">
+            {activeModel}
+          </p>
         </div>
         <button
           onClick={onClose}

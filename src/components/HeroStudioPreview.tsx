@@ -230,7 +230,7 @@ export function HeroStudioPreview({ isAuthenticated }: HeroStudioPreviewProps) {
               </div>
 
               <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex items-center justify-between font-mono text-[10px] text-[#5E5E69]">
-                <span>gemini-4-hydrogen</span>
+                <span>gemini-2.5-flash</span>
                 <span className="text-[#9E9EA9]">KaTeX Ready</span>
               </div>
             </div>
