@@ -13,20 +13,13 @@ import type {
   WhiteboardWriteRequest,
 } from "@/types/socket";
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
   ArrowUpRight,
-  Bold,
   Check,
   Circle,
-  Copy,
   Download,
   Eraser,
   GripHorizontal,
   Highlighter,
-  Italic,
-  List,
   Lock,
   Minus,
   Pen,
@@ -34,10 +27,8 @@ import {
   Redo2,
   ShieldCheck,
   Square,
-  Strikethrough,
   Trash2,
   Type,
-  Underline,
   Undo2,
   UserCheck,
   UserX,
@@ -90,23 +81,6 @@ const PALETTE = [
   "#A1A1AA",
   "#52525B",
   "#09090B",
-];
-
-const TEXT_COLOR_SWATCHES = [
-  "#F5F5F7",
-  "#09090B",
-  "#EF233C",
-  "#FACC15",
-  "#38BDF8",
-  "#4ADE80",
-];
-
-const HIGHLIGHT_SWATCHES = [
-  { label: "None", value: "" },
-  { label: "Gold", value: "rgba(250, 204, 21, 0.34)" },
-  { label: "Red", value: "rgba(239, 35, 60, 0.3)" },
-  { label: "Sky", value: "rgba(56, 189, 248, 0.28)" },
-  { label: "Green", value: "rgba(74, 222, 128, 0.28)" },
 ];
 
 const FONT_SIZES = [14, 18, 22, 28, 36, 48];
@@ -461,6 +435,7 @@ function WhiteboardPageCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
   const [editing, setEditing] = useState<EditingAnnotationState | null>(null);
   const [displayScale, setDisplayScale] = useState(1);
@@ -1053,9 +1028,10 @@ function WhiteboardPageCanvas({
             );
           })}
 
-        {/* Active Inline Google-Docs-Style Editor + Floating Toolbar */}
+        {/* Active Inline Text Editor + Font Type & Size Dropdown Toolbar */}
         {editing && activeEditStyle && (
           <div
+            ref={editorContainerRef}
             style={{
               left: `${(activeStart.x / LOGICAL_W) * 100}%`,
               top: `${(activeStart.y / LOGICAL_H) * 100}%`,
@@ -1063,7 +1039,7 @@ function WhiteboardPageCanvas({
             }}
             className="absolute z-30"
           >
-            {/* Floating Google-Docs Formatting Toolbar */}
+            {/* Compact Toolbar: Drag Handle + Font Type & Font Size Dropdowns + Delete/Done */}
             <div
               onMouseDown={(e) => {
                 const target = e.target as HTMLElement;
@@ -1076,7 +1052,7 @@ function WhiteboardPageCanvas({
                 bottom: toolbarBelow ? "auto" : "calc(100% + 8px)",
                 top: toolbarBelow ? "calc(100% + 8px)" : "auto",
               }}
-              className="absolute left-0 z-40 w-max max-w-[min(90vw,560px)] rounded-xl bg-[#141418]/95 backdrop-blur-md border border-white/[0.14] shadow-2xl p-1.5 flex flex-wrap items-center gap-1"
+              className="absolute left-0 z-40 w-max max-w-[min(90vw,360px)] rounded-xl bg-[#141418]/95 backdrop-blur-md border border-white/[0.14] shadow-2xl p-1.5 flex items-center gap-1.5"
             >
               {/* Drag Grab Handle */}
               <div
@@ -1096,30 +1072,54 @@ function WhiteboardPageCanvas({
                 <GripHorizontal className="w-3.5 h-3.5" />
               </div>
 
-              {/* Font Family */}
+              {/* Font Type Dropdown */}
               <select
                 value={activeEditStyle.fontFamily}
-                onChange={(e) =>
+                onChange={(e) => {
                   updateTextStyle({
                     fontFamily: e.target.value as "sans" | "serif" | "mono",
-                  })
-                }
-                className="px-1.5 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.1] text-[11px] text-[#F5F5F7] focus:outline-none"
-                title="Font family"
+                  });
+                  setTimeout(() => textareaRef.current?.focus(), 0);
+                }}
+                onBlur={(e) => {
+                  if (
+                    editorContainerRef.current &&
+                    e.relatedTarget instanceof Node &&
+                    editorContainerRef.current.contains(e.relatedTarget)
+                  ) {
+                    return;
+                  }
+                  commitEditing(editing);
+                }}
+                className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.12] text-xs font-medium text-[#F5F5F7] focus:outline-none focus:border-[#FACC15]/60"
+                title="Font type"
+                aria-label="Font type"
               >
                 <option value="sans">Sans</option>
                 <option value="serif">Serif</option>
                 <option value="mono">Mono</option>
               </select>
 
-              {/* Font Size */}
+              {/* Font Size Dropdown */}
               <select
                 value={activeEditStyle.fontSize}
-                onChange={(e) =>
-                  updateTextStyle({ fontSize: Number(e.target.value) })
-                }
-                className="px-1.5 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.1] font-mono text-[11px] text-[#F5F5F7] focus:outline-none"
+                onChange={(e) => {
+                  updateTextStyle({ fontSize: Number(e.target.value) });
+                  setTimeout(() => textareaRef.current?.focus(), 0);
+                }}
+                onBlur={(e) => {
+                  if (
+                    editorContainerRef.current &&
+                    e.relatedTarget instanceof Node &&
+                    editorContainerRef.current.contains(e.relatedTarget)
+                  ) {
+                    return;
+                  }
+                  commitEditing(editing);
+                }}
+                className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.12] font-mono text-xs text-[#F5F5F7] focus:outline-none focus:border-[#FACC15]/60"
                 title="Font size"
+                aria-label="Font size"
               >
                 {FONT_SIZES.map((sz) => (
                   <option key={sz} value={sz}>
@@ -1130,194 +1130,7 @@ function WhiteboardPageCanvas({
 
               <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
 
-              {/* Bold / Italic / Underline / Strikethrough */}
-              <button
-                type="button"
-                onClick={() => updateTextStyle({ bold: !activeEditStyle.bold })}
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.bold
-                    ? "bg-[#EF233C] text-white"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-                }`}
-                title="Bold (Ctrl+B)"
-                aria-label="Bold"
-              >
-                <Bold className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => updateTextStyle({ italic: !activeEditStyle.italic })}
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.italic
-                    ? "bg-[#EF233C] text-white"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-                }`}
-                title="Italic (Ctrl+I)"
-                aria-label="Italic"
-              >
-                <Italic className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  updateTextStyle({ underline: !activeEditStyle.underline })
-                }
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.underline
-                    ? "bg-[#EF233C] text-white"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-                }`}
-                title="Underline (Ctrl+U)"
-                aria-label="Underline"
-              >
-                <Underline className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  updateTextStyle({ strikethrough: !activeEditStyle.strikethrough })
-                }
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.strikethrough
-                    ? "bg-[#EF233C] text-white"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-                }`}
-                title="Strikethrough"
-                aria-label="Strikethrough"
-              >
-                <Strikethrough className="w-3.5 h-3.5" />
-              </button>
-
-              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
-
-              {/* Alignment & Bullet List */}
-              <button
-                type="button"
-                onClick={() => updateTextStyle({ align: "left" })}
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.align === "left"
-                    ? "bg-[#1B1B21] text-[#FACC15]"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
-                }`}
-                title="Align Left"
-                aria-label="Align Left"
-              >
-                <AlignLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => updateTextStyle({ align: "center" })}
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.align === "center"
-                    ? "bg-[#1B1B21] text-[#FACC15]"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
-                }`}
-                title="Align Center"
-                aria-label="Align Center"
-              >
-                <AlignCenter className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => updateTextStyle({ align: "right" })}
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.align === "right"
-                    ? "bg-[#1B1B21] text-[#FACC15]"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
-                }`}
-                title="Align Right"
-                aria-label="Align Right"
-              >
-                <AlignRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  updateTextStyle({ bulletList: !activeEditStyle.bulletList })
-                }
-                className={`p-1.5 rounded-lg transition-colors ${
-                  activeEditStyle.bulletList
-                    ? "bg-[#1B1B21] text-[#FACC15]"
-                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
-                }`}
-                title="Bullet List"
-                aria-label="Bullet List"
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-
-              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
-
-              {/* Text Color Swatches */}
-              <div className="flex items-center gap-1 px-0.5" title="Text color">
-                {TEXT_COLOR_SWATCHES.map((tc) => (
-                  <button
-                    key={tc}
-                    type="button"
-                    onClick={() =>
-                      updateEditingStroke((prev) => ({ ...prev, color: tc }), true)
-                    }
-                    style={{ backgroundColor: tc }}
-                    className={`w-3.5 h-3.5 rounded-full border transition-transform ${
-                      editing.stroke.color === tc
-                        ? "border-[#FACC15] scale-125"
-                        : "border-white/25"
-                    }`}
-                    aria-label={`Text color ${tc}`}
-                  />
-                ))}
-              </div>
-
-              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
-
-              {/* Highlight Swatches */}
-              <div className="flex items-center gap-1 px-0.5" title="Highlight color">
-                {HIGHLIGHT_SWATCHES.map((hl) => (
-                  <button
-                    key={hl.label}
-                    type="button"
-                    onClick={() => updateTextStyle({ highlightColor: hl.value })}
-                    style={{
-                      backgroundColor: hl.value || "transparent",
-                    }}
-                    className={`w-3.5 h-3.5 rounded border text-[8px] flex items-center justify-center ${
-                      activeEditStyle.highlightColor === hl.value
-                        ? "border-[#FACC15] scale-110"
-                        : "border-white/25"
-                    }`}
-                    title={`Highlight: ${hl.label}`}
-                    aria-label={`Highlight ${hl.label}`}
-                  >
-                    {!hl.value && <span className="text-[#5E5E69]">×</span>}
-                  </button>
-                ))}
-              </div>
-
-              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
-
-              {/* Duplicate / Delete / Commit */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!editing.stroke.text?.trim()) return;
-                  const clone: WhiteboardStroke = {
-                    ...editing.stroke,
-                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    start: {
-                      x: Math.min(LOGICAL_W - activeEditStyle.boxWidth - 10, activeStart.x + 24),
-                      y: Math.min(LOGICAL_H - 60, activeStart.y + 24),
-                    },
-                  };
-                  commitEditing(editing);
-                  onEmitStroke(clone);
-                  openExistingText(clone);
-                }}
-                className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
-                title="Duplicate annotation"
-                aria-label="Duplicate annotation"
-              >
-                <Copy className="w-3.5 h-3.5" />
-              </button>
+              {/* Delete / Commit */}
               <button
                 type="button"
                 onClick={() => {
@@ -1362,24 +1175,21 @@ function WhiteboardPageCanvas({
                 }}
                 onKeyDown={(e) => {
                   e.stopPropagation();
-                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
-                    e.preventDefault();
-                    updateTextStyle({ bold: !activeEditStyle.bold });
-                  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") {
-                    e.preventDefault();
-                    updateTextStyle({ italic: !activeEditStyle.italic });
-                  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "u") {
-                    e.preventDefault();
-                    updateTextStyle({ underline: !activeEditStyle.underline });
-                  } else if (
-                    ((e.ctrlKey || e.metaKey) && e.key === "Enter") ||
-                    e.key === "Escape"
-                  ) {
+                  if (((e.ctrlKey || e.metaKey) && e.key === "Enter") || e.key === "Escape") {
                     e.preventDefault();
                     commitEditing(editing);
                   }
                 }}
-                onBlur={() => commitEditing(editing)}
+                onBlur={(e) => {
+                  if (
+                    editorContainerRef.current &&
+                    e.relatedTarget instanceof Node &&
+                    editorContainerRef.current.contains(e.relatedTarget)
+                  ) {
+                    return;
+                  }
+                  commitEditing(editing);
+                }}
                 style={{
                   fontFamily: FONT_STACK_CSS[activeEditStyle.fontFamily],
                   fontSize: `${Math.max(10, activeEditStyle.fontSize * displayScale)}px`,
