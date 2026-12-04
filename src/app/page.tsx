@@ -1,29 +1,59 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { BrandWordmark } from "@/components/BrandWordmark";
 import { HeroStudioPreview } from "@/components/HeroStudioPreview";
 import { CircularTimerRing } from "@/components/ui/circular-timer-ring";
+import { JsonLd } from "@/components/seo/JsonLd";
+import {
+  HOMEPAGE_FAQS,
+  SITE_DESCRIPTION,
+  SITE_TITLE_DEFAULT,
+} from "@/lib/seo";
+
+export const metadata: Metadata = {
+  title: {
+    absolute: SITE_TITLE_DEFAULT,
+  },
+  description: SITE_DESCRIPTION,
+  alternates: {
+    canonical: "/",
+  },
+};
 
 export default async function HomePage() {
   const session = await getServerSession(authOptions);
 
   return (
     <div className="min-h-screen bg-[#070709] text-[#F5F5F7] flex flex-col relative overflow-x-hidden">
+      <JsonLd />
+
       {/* Minimal Fixed Top Navigation */}
       <header className="fixed top-0 inset-x-0 z-40 backdrop-blur-md bg-[#070709]/80 border-b border-white/[0.06]">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <BrandWordmark size="md" />
+          <Link href="/" aria-label="Meet-O-Mania Home">
+            <BrandWordmark size="md" />
+          </Link>
 
-          <nav className="hidden md:flex items-center gap-8 text-xs font-medium text-[#9E9EA9]">
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-7 text-xs font-medium text-[#9E9EA9]"
+          >
             <a href="#workspace" className="hover:text-[#F5F5F7] transition-colors">
               Workspace
             </a>
             <a href="#engine" className="hover:text-[#F5F5F7] transition-colors">
               Study Engine
             </a>
-            <a href="#meet-master" className="hover:text-[#F5F5F7] transition-colors">
-              Meet Master
+            <a href="#how-it-works" className="hover:text-[#F5F5F7] transition-colors">
+              How It Works
+            </a>
+            <a href="#faq" className="hover:text-[#F5F5F7] transition-colors">
+              FAQ
+            </a>
+            <a href="#privacy" className="hover:text-[#F5F5F7] transition-colors">
+              Privacy
             </a>
           </nav>
 
@@ -36,17 +66,20 @@ export default async function HomePage() {
         </div>
       </header>
 
-      <main className="flex-1 pt-16 pb-24">
+      <main className="flex-1 pt-16 pb-20">
         <HeroStudioPreview isAuthenticated={Boolean(session)} />
 
-        {/* Asymmetric 12-Column Editorial Bento Grid (7+5, 4+4+4, 12 or 5+7) */}
-        <section id="engine" className="max-w-6xl mx-auto px-6 pt-20">
+        {/* Asymmetric 12-Column Editorial Bento Grid */}
+        <section id="engine" aria-labelledby="engine-heading" className="max-w-6xl mx-auto px-6 pt-20">
           <div className="mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
               <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#5E5E69]">
                 ARCHITECTURE
               </p>
-              <h2 className="mt-2 text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7]">
+              <h2
+                id="engine-heading"
+                className="mt-2 text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7]"
+              >
                 Engineered for Deep Work
               </h2>
             </div>
@@ -225,19 +258,189 @@ export default async function HomePage() {
             </div>
           </div>
         </section>
+
+        {/* How It Works (3-Step Synchronized Workflow) */}
+        <section
+          id="how-it-works"
+          aria-labelledby="how-it-works-heading"
+          className="max-w-6xl mx-auto px-6 pt-20"
+        >
+          <div className="mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#5E5E69]">
+                WORKFLOW
+              </p>
+              <h2
+                id="how-it-works-heading"
+                className="mt-2 text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7]"
+              >
+                Start a Study Room in 3 Steps
+              </h2>
+            </div>
+            <p className="text-sm text-[#9E9EA9] max-w-sm">
+              Zero installs or paid accounts. Go from sign-in to a synced group study call in
+              seconds.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <article className="studio-surface rounded-2xl p-7 flex flex-col justify-between">
+              <div>
+                <span className="font-mono text-xs text-[#EF233C]">STEP 01</span>
+                <h3 className="mt-3 text-lg font-semibold tracking-tight text-[#F5F5F7]">
+                  Claim Your 6-Char MM ID
+                </h3>
+                <p className="mt-2 text-sm text-[#9E9EA9] leading-relaxed">
+                  Sign in with Google to receive your permanent 6-character Meet-O-Mania ID for
+                  one-click friend calls and 24-hour study invitations.
+                </p>
+              </div>
+              <div className="mt-5 pt-4 border-t border-white/[0.06] font-mono text-[11px] text-[#FACC15]">
+                INSTANT BROWSER IDENTITY
+              </div>
+            </article>
+
+            <article className="studio-surface rounded-2xl p-7 flex flex-col justify-between">
+              <div>
+                <span className="font-mono text-xs text-[#EF233C]">STEP 02</span>
+                <h3 className="mt-3 text-lg font-semibold tracking-tight text-[#F5F5F7]">
+                  Launch Room &amp; Share Link
+                </h3>
+                <p className="mt-2 text-sm text-[#9E9EA9] leading-relaxed">
+                  Open an instant study room, configure mic/camera or join muted without permissions,
+                  and share your unique room link or ring partners live.
+                </p>
+              </div>
+              <div className="mt-5 pt-4 border-t border-white/[0.06] font-mono text-[11px] text-[#FACC15]">
+                P2P WEBRTC VIDEO &amp; AUDIO
+              </div>
+            </article>
+
+            <article className="studio-surface rounded-2xl p-7 flex flex-col justify-between">
+              <div>
+                <span className="font-mono text-xs text-[#EF233C]">STEP 03</span>
+                <h3 className="mt-3 text-lg font-semibold tracking-tight text-[#F5F5F7]">
+                  Sync Timers, Board &amp; AI
+                </h3>
+                <p className="mt-2 text-sm text-[#9E9EA9] leading-relaxed">
+                  Cast Pomodoro cycles with individual shared goal checklists, annotate the multi-page
+                  whiteboard with PDF export, and ask Meet Master AI with KaTeX output.
+                </p>
+              </div>
+              <div className="mt-5 pt-4 border-t border-white/[0.06] font-mono text-[11px] text-[#FACC15]">
+                EXPORTABLE STUDY ARTIFACTS
+              </div>
+            </article>
+          </div>
+        </section>
+
+        {/* Visible FAQ Accordion (Matches JSON-LD FAQPage schema word-for-word) */}
+        <section
+          id="faq"
+          aria-labelledby="faq-heading"
+          className="max-w-6xl mx-auto px-6 pt-20"
+        >
+          <div className="mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#5E5E69]">
+                QUESTIONS &amp; ANSWERS
+              </p>
+              <h2
+                id="faq-heading"
+                className="mt-2 text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7]"
+              >
+                Frequently Asked Questions
+              </h2>
+            </div>
+            <Link
+              href={session ? "/dashboard" : "/login"}
+              className="text-xs font-semibold text-[#FACC15] hover:underline"
+            >
+              {session ? "Launch a study room now" : "Sign in to start studying free"}
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {HOMEPAGE_FAQS.map((faq, idx) => (
+              <details
+                key={faq.question}
+                open={idx < 2}
+                className="group studio-surface rounded-2xl p-6 transition-colors open:border-[#EF233C]/35"
+              >
+                <summary className="cursor-pointer list-none flex items-start justify-between gap-4">
+                  <h3 className="text-base font-semibold tracking-tight text-[#F5F5F7] leading-snug">
+                    {faq.question}
+                  </h3>
+                  <span
+                    aria-hidden="true"
+                    className="font-mono text-sm text-[#EF233C] shrink-0 transition-transform group-open:rotate-45"
+                  >
+                    +
+                  </span>
+                </summary>
+                <p className="mt-3 text-sm text-[#9E9EA9] leading-relaxed">{faq.answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
       </main>
 
-      <footer className="border-t border-white/[0.06] bg-[#070709]">
-        <div className="max-w-6xl mx-auto px-6 py-7 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <BrandWordmark size="sm" />
-          <div className="flex items-center gap-6 text-xs text-[#5E5E69]">
-            <Link href="/login" className="hover:text-[#F5F5F7] transition-colors">
-              Sign In
+      <footer
+        id="privacy"
+        aria-labelledby="privacy-heading"
+        className="border-t border-white/[0.06] bg-[#070709]"
+      >
+        <div className="max-w-6xl mx-auto px-6 py-10 space-y-8">
+          <div className="rounded-2xl bg-[#0E0E11] border border-white/[0.06] p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="max-w-2xl">
+              <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#FACC15]">
+                GOOGLE OAUTH PRIVACY SUMMARY
+              </p>
+              <h2
+                id="privacy-heading"
+                className="mt-1.5 text-base font-semibold tracking-tight text-[#F5F5F7]"
+              >
+                Privacy &amp; Google Sign-In Data Usage
+              </h2>
+              <p className="mt-2 text-xs text-[#9E9EA9] leading-relaxed">
+                When you continue with Google on Meet-O-Mania, we access only your basic Google
+                profile (name, email address, and profile photo) to authenticate your session,
+                generate your permanent 6-character MM ID, and save room history and study goal
+                checklists. Meet-O-Mania never sells personal data, never displays third-party ads,
+                and transmits live video and audio directly over peer-to-peer WebRTC connections.
+              </p>
+            </div>
+            <div className="shrink-0 flex flex-wrap gap-3">
+              <Link
+                href={session ? "/dashboard" : "/login"}
+                className="px-4 py-2.5 rounded-xl bg-fiery text-xs font-semibold text-white"
+              >
+                {session ? "Go to Study Dashboard" : "Sign In with Google"}
+              </Link>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-white/[0.06]">
+            <Link href="/" aria-label="Return to Meet-O-Mania homepage">
+              <BrandWordmark size="sm" />
             </Link>
-            <Link href="/dashboard" className="hover:text-[#F5F5F7] transition-colors">
-              Dashboard
-            </Link>
-            <span className="font-mono">Meet-O-Mania Studio</span>
+            <div className="flex flex-wrap items-center gap-6 text-xs text-[#9E9EA9]">
+              <a href="#engine" className="hover:text-[#F5F5F7] transition-colors">
+                Study Room Features
+              </a>
+              <a href="#how-it-works" className="hover:text-[#F5F5F7] transition-colors">
+                How Meet-O-Mania Works
+              </a>
+              <a href="#faq" className="hover:text-[#F5F5F7] transition-colors">
+                Study Room FAQ
+              </a>
+              <Link href="/login" className="hover:text-[#F5F5F7] transition-colors">
+                Google Sign-In
+              </Link>
+              <Link href="/dashboard" className="hover:text-[#F5F5F7] transition-colors">
+                Studio Dashboard
+              </Link>
+            </div>
           </div>
         </div>
       </footer>

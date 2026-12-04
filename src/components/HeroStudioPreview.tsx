@@ -72,7 +72,7 @@ export function HeroStudioPreview({ isAuthenticated }: HeroStudioPreviewProps) {
             {...fadeUp(0.06)}
             className="mt-5 text-5xl sm:text-7xl font-bold tracking-[-0.04em] leading-[1.02] text-[#F5F5F7]"
           >
-            Study Together.{" "}
+            Free AI Study Rooms.{" "}
             <span className="bg-gradient-to-br from-[#FF4518] via-[#EF233C] to-[#881337] bg-clip-text text-transparent">
               Stay Synced.
             </span>

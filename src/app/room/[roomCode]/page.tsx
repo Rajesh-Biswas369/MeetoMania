@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth";
@@ -6,6 +7,14 @@ import { Meeting } from "@/models/Meeting";
 import { getFallbackMeeting } from "@/lib/devFallbackStore";
 import { MeetingRoomClient } from "@/components/room/MeetingRoomClient";
 import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "Study Room",
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 
 export default async function RoomPage(context: {
   params: Promise<{ roomCode: string }>;
