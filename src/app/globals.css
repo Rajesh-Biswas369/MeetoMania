@@ -6,6 +6,8 @@
 
 :root {
   color-scheme: dark;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   --mm-void: #070709;
   --mm-surface: #0e0e11;
   --mm-elevated: #141418;
