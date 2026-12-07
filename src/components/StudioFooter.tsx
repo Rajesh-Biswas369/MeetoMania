@@ -243,6 +243,9 @@ export function StudioFooter({
                 BISWAS
               </span>
             </div>
+            <p className="font-mono text-[11px] text-[#FACC15]">
+              creator : @rajeshbiswas0510
+            </p>
 
             <ul className="space-y-2 text-xs text-[#9E9EA9] pt-1">
               <li>

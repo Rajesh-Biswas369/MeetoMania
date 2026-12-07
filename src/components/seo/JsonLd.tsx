@@ -15,8 +15,16 @@ export function JsonLd() {
         "@id": `${SITE_URL}/#website`,
         url: `${SITE_URL}/`,
         name: SITE_NAME,
+        alternateName: ["Meetomania", "Meet-O-Mania Studio"],
         description: SITE_DESCRIPTION,
         inLanguage: "en-US",
+        creator: {
+          "@type": "Person",
+          name: "Rajesh Biswas",
+          alternateName: "@rajeshbiswas0510",
+          email: "mailto:rajeshbiswas0510@gmail.com",
+          url: "https://github.com/Rajesh-Biswas369",
+        },
       },
       {
         "@type": "SoftwareApplication",
@@ -27,6 +35,11 @@ export function JsonLd() {
         operatingSystem: "Web Browser",
         browserRequirements: "Requires JavaScript and WebRTC support",
         description: SITE_DESCRIPTION,
+        author: {
+          "@type": "Person",
+          name: "Rajesh Biswas",
+          alternateName: "@rajeshbiswas0510",
+        },
         offers: {
           "@type": "Offer",
           price: "0",

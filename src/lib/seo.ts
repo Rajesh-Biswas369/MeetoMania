@@ -8,9 +8,9 @@ export const SITE_TITLE_DEFAULT =
   "Meet-O-Mania — Free AI Study Rooms, Live Whiteboard & Pomodoro Video Calls";
 
 export const SITE_DESCRIPTION =
-  "Join free WebRTC group study rooms with a synced Pomodoro timer, live vector whiteboard with PDF export, and Meet Master AI tutoring. Zero downloads required.";
+  "Meet-O-Mania — creator : @rajeshbiswas0510. Free WebRTC group study rooms, live vector whiteboard with PDF export, Pomodoro timers & Meet Master AI.";
 
-export const STATIC_LAST_MODIFIED = "2026-12-05T00:00:00.000Z";
+export const STATIC_LAST_MODIFIED = "2026-12-07T00:00:00.000Z";
 
 export const SITE_KEYWORDS = [
   "free online study rooms",
@@ -20,6 +20,9 @@ export const SITE_KEYWORDS = [
   "student study together app",
   "browser break games",
   "Meet-O-Mania",
+  "Meetomania",
+  "@rajeshbiswas0510",
+  "Rajesh Biswas",
   "WebRTC study room",
   "synchronized Pomodoro timer",
   "KaTeX AI math tutor",

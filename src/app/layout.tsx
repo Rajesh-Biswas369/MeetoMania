@@ -18,8 +18,8 @@ export const metadata: Metadata = {
   description: SITE_DESCRIPTION,
   applicationName: SITE_NAME,
   keywords: SITE_KEYWORDS,
-  authors: [{ name: `${SITE_NAME} Team`, url: SITE_URL }],
-  creator: SITE_NAME,
+  authors: [{ name: "Rajesh Biswas (@rajeshbiswas0510)", url: SITE_URL }],
+  creator: "@rajeshbiswas0510",
   publisher: SITE_NAME,
   category: "education",
   openGraph: {
@@ -32,6 +32,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
+    creator: "@rajeshbiswas0510",
     title: SITE_TITLE_DEFAULT,
     description: SITE_DESCRIPTION,
   },

@@ -3,6 +3,7 @@
 > Free, browser-based collaborative study studio combining WebRTC group video rooms, synchronized Pomodoro & countdown timers, a multi-page collaborative whiteboard with PDF export, and Meet Master AI tutoring.
 
 - Live URL: https://meetomania.vercel.app
+- Creator: Rajesh Biswas (@rajeshbiswas0510)
 - Access Model: Free forever, zero downloads, Google Sign-In authentication
 - Privacy Policy Summary: https://meetomania.vercel.app/#privacy
 
