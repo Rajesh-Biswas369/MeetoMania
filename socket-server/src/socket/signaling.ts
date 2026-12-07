@@ -4,7 +4,53 @@ import { Meeting } from "../models/Meeting";
 import { cleanupRoomIfEmpty, getOrCreateRoom, getRoom } from "./roomStore";
 import type { RoomPeer, StageMode, WhiteboardStroke } from "../types/socket";
 
+export interface PresenceParticipant {
+  socketId: string;
+  name: string;
+  mateId: string;
+  avatar: string;
+}
+
+export function buildRoomPresence(roomCode: string): {
+  roomCode: string;
+  count: number;
+  participants: PresenceParticipant[];
+} {
+  const normalized = roomCode.trim().toLowerCase();
+  const room = normalized ? getRoom(normalized) : undefined;
+  const participants: PresenceParticipant[] = room
+    ? Array.from(room.peers.values()).map((p) => ({
+        socketId: p.socketId,
+        name: p.name,
+        mateId: p.mateId,
+        avatar: p.avatar,
+      }))
+    : [];
+  return {
+    roomCode: normalized,
+    count: participants.length,
+    participants,
+  };
+}
+
+function emitRoomPresence(io: Server, roomCode: string): void {
+  const payload = buildRoomPresence(roomCode);
+  io.to(`presence:${payload.roomCode}`).emit("room:presence", payload);
+}
+
 export function registerSignalingHandlers(io: Server, socket: Socket): void {
+  socket.on("room:watch-presence", (payload: { roomCode?: string }) => {
+    const code = payload?.roomCode?.trim().toLowerCase();
+    if (!code) return;
+    socket.join(`presence:${code}`);
+    socket.emit("room:presence", buildRoomPresence(code));
+  });
+
+  socket.on("room:unwatch-presence", (payload?: { roomCode?: string }) => {
+    const code = payload?.roomCode?.trim().toLowerCase();
+    if (!code) return;
+    socket.leave(`presence:${code}`);
+  });
   socket.on(
     "room:join",
     async (payload: {
@@ -106,6 +152,7 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
         });
 
         socket.to(`room:${roomCode}`).emit("room:peer-joined", { peer });
+        emitRoomPresence(io, roomCode);
       } catch (err) {
         console.error("[socket room:join] error:", err);
       }
@@ -269,6 +316,7 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
         socketId: socket.id,
         mateId: peer.mateId,
       });
+      emitRoomPresence(io, room.roomCode);
     }
 
     socket.data.roomCode = undefined;

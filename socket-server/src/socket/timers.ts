@@ -58,8 +58,8 @@ function ensureTimerMonitor(io: Server, room: RoomRuntimeState): void {
         }
 
         const nextDuration = getPhaseDurationMs(room, room.pomodoro.phase);
-        room.pomodoro.isRunning = false;
-        room.pomodoro.endTimestamp = null;
+        room.pomodoro.isRunning = true;
+        room.pomodoro.endTimestamp = now + nextDuration;
         room.pomodoro.remainingMs = nextDuration;
 
         io.to(`room:${room.roomCode}`).emit("pomodoro:state", room.pomodoro);
@@ -131,6 +131,17 @@ export function registerTimerHandlers(io: Server, socket: Socket): void {
     );
     room.pomodoro.isRunning = false;
     room.pomodoro.endTimestamp = null;
+    io.to(`room:${room.roomCode}`).emit("pomodoro:state", room.pomodoro);
+  });
+
+  socket.on("pomodoro:stop", (payload: { roomCode: string }) => {
+    const room = getRoom(payload.roomCode);
+    if (!room) return;
+    castStage(io, room, "pomodoro");
+    room.pomodoro.isRunning = false;
+    room.pomodoro.endTimestamp = null;
+    room.pomodoro.phase = "work";
+    room.pomodoro.remainingMs = getPhaseDurationMs(room, "work");
     io.to(`room:${room.roomCode}`).emit("pomodoro:state", room.pomodoro);
   });
 

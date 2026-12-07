@@ -6,6 +6,10 @@ const SOCKET_URL =
   process.env.NEXT_PUBLIC_SOCKET_URL?.trim().replace(/\/+$/, "") ||
   "http://localhost:4000";
 
+export function getSocketServerUrl(): string {
+  return SOCKET_URL;
+}
+
 let socketInstance: Socket | null = null;
 let wakePingAttempted = false;
 

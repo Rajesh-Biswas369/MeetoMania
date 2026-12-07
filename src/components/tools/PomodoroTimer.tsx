@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import type { PomodoroState } from "@/types/socket";
 import { CircularTimerRing } from "@/components/ui/circular-timer-ring";
-import { Pause, Play } from "lucide-react";
+import { Pause, Play, Square } from "lucide-react";
 
 interface PomodoroTimerProps {
   pomodoro: PomodoroState;
@@ -11,6 +11,7 @@ interface PomodoroTimerProps {
   onCastStage: () => void;
   onStart: () => void;
   onPause: () => void;
+  onStop: () => void;
 }
 
 export function PomodoroTimer({
@@ -19,6 +20,7 @@ export function PomodoroTimer({
   onCastStage,
   onStart,
   onPause,
+  onStop,
 }: PomodoroTimerProps) {
   const [displayMs, setDisplayMs] = useState(pomodoro.remainingMs);
 
@@ -99,6 +101,16 @@ export function PomodoroTimer({
         aria-label={pomodoro.isRunning ? "Pause Pomodoro" : "Start Pomodoro"}
       >
         {pomodoro.isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+      </button>
+
+      <button
+        type="button"
+        onClick={onStop}
+        className="p-1.5 rounded-lg bg-[#141418] border border-white/[0.08] hover:border-[#EF233C]/50 text-[#9E9EA9] hover:text-[#EF233C] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EF233C]"
+        title="Stop Pomodoro Cycle"
+        aria-label="Stop Pomodoro Cycle"
+      >
+        <Square className="w-3.5 h-3.5" />
       </button>
     </div>
   );

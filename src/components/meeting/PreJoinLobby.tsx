@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { BrandWordmark } from "@/components/BrandWordmark";
+import { getSocket, getSocketServerUrl } from "@/lib/socketClient";
 import {
   acquireAudioTrackWithFallback,
   acquireVideoTrackWithFallback,
@@ -14,8 +15,15 @@ import {
   useMediaDevices,
   useMicLevel,
 } from "@/hooks/useMediaDevices";
-import { Mic, MicOff, RefreshCw, Video, VideoOff, Volume2 } from "lucide-react";
+import { Mic, MicOff, RefreshCw, Users, Video, VideoOff, Volume2 } from "lucide-react";
 import Link from "next/link";
+
+interface LiveLobbyPeer {
+  socketId: string;
+  name: string;
+  mateId: string;
+  avatar: string;
+}
 
 export interface PreJoinResult {
   micOn: boolean;
@@ -59,6 +67,9 @@ export function PreJoinLobby({
   const [permissionNote, setPermissionNote] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [testingSpeaker, setTestingSpeaker] = useState(false);
+  const [livePeers, setLivePeers] = useState<LiveLobbyPeer[]>([]);
+  const [presenceLoaded, setPresenceLoaded] = useState(false);
+  const [failedAvatars, setFailedAvatars] = useState<Set<string>>(() => new Set());
 
   const {
     microphones,
@@ -73,6 +84,55 @@ export function PreJoinLobby({
     previewStream,
     micOn && Boolean(previewStream?.getAudioTracks().length)
   );
+
+  // Watch live participants currently inside this meeting room before joining
+  useEffect(() => {
+    let active = true;
+    const normalizedRoom = roomCode.trim().toLowerCase();
+    const socket = getSocket();
+
+    fetch(`${getSocketServerUrl()}/rooms/${encodeURIComponent(normalizedRoom)}/presence`, {
+      method: "GET",
+      mode: "cors",
+      credentials: "include",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { participants?: LiveLobbyPeer[] } | null) => {
+        if (!active || !data) return;
+        setLivePeers(Array.isArray(data.participants) ? data.participants : []);
+        setPresenceLoaded(true);
+      })
+      .catch(() => {
+        // Live socket updates below will populate as soon as connected
+      });
+
+    const onPresence = (data: {
+      roomCode?: string;
+      participants?: LiveLobbyPeer[];
+    }) => {
+      if (!active) return;
+      if (data.roomCode && data.roomCode.toLowerCase() !== normalizedRoom) return;
+      setLivePeers(Array.isArray(data.participants) ? data.participants : []);
+      setPresenceLoaded(true);
+    };
+
+    const onConnect = () => {
+      socket.emit("room:watch-presence", { roomCode: normalizedRoom });
+    };
+
+    socket.on("room:presence", onPresence);
+    socket.on("connect", onConnect);
+    if (socket.connected) {
+      socket.emit("room:watch-presence", { roomCode: normalizedRoom });
+    }
+
+    return () => {
+      active = false;
+      socket.emit("room:unwatch-presence", { roomCode: normalizedRoom });
+      socket.off("room:presence", onPresence);
+      socket.off("connect", onConnect);
+    };
+  }, [roomCode]);
 
   // Stop preview tracks if user leaves without joining
   useEffect(() => {
@@ -430,6 +490,81 @@ export function PreJoinLobby({
               {permissionNote}
             </div>
           )}
+
+          <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-medium text-[#F5F5F7]">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    livePeers.length > 0 ? "bg-emerald-400 animate-pulse" : "bg-[#5E5E69]"
+                  }`}
+                />
+                <Users className="w-3.5 h-3.5 text-[#9E9EA9]" />
+                <span>
+                  {!presenceLoaded
+                    ? "Checking live participants..."
+                    : livePeers.length === 0
+                    ? "0 people inside right now"
+                    : `${livePeers.length} ${
+                        livePeers.length === 1 ? "person" : "people"
+                      } live inside`}
+                </span>
+              </span>
+              {livePeers.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 font-mono text-[10px] font-semibold text-emerald-300">
+                  {livePeers.length} LIVE
+                </span>
+              )}
+            </div>
+
+            {livePeers.length > 0 && (
+              <div className="max-h-44 overflow-y-auto space-y-2 pr-0.5">
+                {livePeers.map((peer) => {
+                  const showImg = Boolean(peer.avatar) && !failedAvatars.has(peer.socketId);
+                  return (
+                    <div
+                      key={peer.socketId}
+                      className="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-[#0E0E11] border border-white/[0.08]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {showImg ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={peer.avatar}
+                            alt={peer.name}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedAvatars((prev) => {
+                                const next = new Set(prev);
+                                next.add(peer.socketId);
+                                return next;
+                              })
+                            }
+                            className="w-9 h-9 rounded-full object-cover border border-white/[0.14] shrink-0"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-full bg-[#1B1B21] border border-white/[0.12] flex items-center justify-center font-mono text-xs font-bold text-[#F5F5F7] shrink-0">
+                            {peer.name.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-[#F5F5F7] truncate">
+                            {peer.name}
+                          </p>
+                          <p className="font-mono text-[10px] text-[#FACC15]">
+                            {peer.mateId}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 font-mono text-[9px] uppercase tracking-wider text-emerald-300 shrink-0">
+                        In Room
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <div className="pt-2 border-t border-white/[0.06] space-y-1.5 text-xs text-[#9E9EA9]">
             <p>Active-speaker rim · Synchronized timers · Vector whiteboard</p>

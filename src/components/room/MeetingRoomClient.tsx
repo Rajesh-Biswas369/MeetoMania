@@ -535,10 +535,10 @@ export function MeetingRoomClient({
       playPhaseChime(isBreak);
       addToast({
         type: "info",
-        title: isBreak ? "Break Mode Started" : "Focus Mode Ready",
+        title: isBreak ? "Break Mode Started" : "Focus Mode Started",
         description: isBreak
-          ? "Challenge a classmate to Table Tennis or Badminton."
-          : "Break complete. Press Start when ready to focus.",
+          ? "Break timer started automatically."
+          : "Focus timer started automatically.",
       });
     };
 
@@ -1371,6 +1371,7 @@ return (
           }
           onStart={() => getSocket().emit("pomodoro:start", { roomCode })}
           onPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
+          onStop={() => getSocket().emit("pomodoro:stop", { roomCode })}
         />
       </div>
     </header>
@@ -1562,6 +1563,7 @@ return (
                     peers={peers.map((p) => ({ name: p.name, mateId: p.mateId }))}
                     onPomodoroStart={() => getSocket().emit("pomodoro:start", { roomCode })}
                     onPomodoroPause={() => getSocket().emit("pomodoro:pause", { roomCode })}
+                    onPomodoroStop={() => getSocket().emit("pomodoro:stop", { roomCode })}
                     onPomodoroReset={(phase) =>
                       getSocket().emit("pomodoro:reset", { roomCode, phase })
                     }

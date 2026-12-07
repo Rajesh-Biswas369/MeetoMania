@@ -16,6 +16,7 @@ import {
   Plus,
   RotateCcw,
   Settings2,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -35,6 +36,7 @@ interface StageTimerCastProps {
   peers: StageTimerPeerInfo[];
   onPomodoroStart: () => void;
   onPomodoroPause: () => void;
+  onPomodoroStop: () => void;
   onPomodoroReset: (phase?: PomodoroPhase) => void;
   onPomodoroConfigure: (cfg: {
     workMinutes?: number;
@@ -61,6 +63,7 @@ export function StageTimerCast({
   peers,
   onPomodoroStart,
   onPomodoroPause,
+  onPomodoroStop,
   onPomodoroReset,
   onPomodoroConfigure,
   onAddGoal,
@@ -400,7 +403,7 @@ export function StageTimerCast({
                 </span>
               </CircularTimerRing>
 
-              <div className="mt-3.5 flex items-center justify-center gap-2.5">
+              <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={pomodoro.isRunning ? onPomodoroPause : onPomodoroStart}
@@ -424,12 +427,23 @@ export function StageTimerCast({
               </button>
               <button
                 type="button"
+                onClick={onPomodoroStop}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#141418] border border-[#EF233C]/35 hover:border-[#EF233C]/65 text-xs font-medium text-[#EF233C] hover:bg-[#EF233C]/10 transition-colors"
+                title="Stop Pomodoro cycle and return to Focus"
+              >
+                <Square className="w-3.5 h-3.5" /> Stop
+              </button>
+              <button
+                type="button"
                 onClick={() => onPomodoroReset()}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#141418] border border-white/[0.08] hover:border-white/[0.16] text-xs font-medium text-[#9E9EA9] hover:text-[#F5F5F7]"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> Reset
               </button>
             </div>
+            <p className="mt-2 font-mono text-[10px] text-[#5E5E69] text-center">
+              Auto-cycles Focus, Short Break &amp; Long Break continuously until stopped
+            </p>
           </div>
 
           {showConfig && (

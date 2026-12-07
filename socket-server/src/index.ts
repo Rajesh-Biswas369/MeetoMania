@@ -5,7 +5,7 @@ import { Server } from "socket.io";
 import { connectDB } from "./lib/mongodb";
 import { normalizeMateId } from "./lib/mateId";
 import { registerInviteHandlers } from "./socket/invites";
-import { registerSignalingHandlers } from "./socket/signaling";
+import { buildRoomPresence, registerSignalingHandlers } from "./socket/signaling";
 import { registerTimerHandlers } from "./socket/timers";
 import { registerWhiteboardHandlers } from "./socket/whiteboard";
 
@@ -96,6 +96,13 @@ const httpServer = createServer(async (req, res) => {
       status: "ok",
       uptime: process.uptime(),
     });
+    return;
+  }
+
+  const presenceMatch = reqPath.match(/^\/rooms\/([^/]+)\/presence$/);
+  if (req.method === "GET" && presenceMatch) {
+    const code = decodeURIComponent(presenceMatch[1] || "").trim().toLowerCase();
+    sendJson(res, 200, buildRoomPresence(code));
     return;
   }
 
