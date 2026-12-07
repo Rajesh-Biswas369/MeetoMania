@@ -100,6 +100,7 @@ export function registerSignalingHandlers(io: Server, socket: Socket): void {
           studyGoals: room.studyGoals,
           chatHistory,
           whiteboardPages: room.whiteboardPages,
+          whiteboardActivePageId: room.whiteboardActivePageId,
           whiteboardStrokes: room.whiteboardStrokes,
           whiteboardBg: room.whiteboardBg,
         });

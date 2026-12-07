@@ -13,13 +13,21 @@ import type {
   WhiteboardWriteRequest,
 } from "@/types/socket";
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowUpRight,
+  Bold,
   Check,
   Circle,
+  Copy,
   Download,
   Eraser,
   GripHorizontal,
+  Hand,
   Highlighter,
+  Italic,
+  List,
   Lock,
   Minus,
   Pen,
@@ -27,18 +35,25 @@ import {
   Redo2,
   ShieldCheck,
   Square,
+  Strikethrough,
   Trash2,
   Type,
+  Underline,
   Undo2,
   UserCheck,
   UserX,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
+
+type LocalWhiteboardTool = WhiteboardTool | "hand";
 
 interface CollaborativeWhiteboardProps {
   roomCode: string;
   roomTitle: string;
   pages: WhiteboardPage[];
+  syncedActivePageId: string;
   strokes: WhiteboardStroke[];
   liveStrokes: WhiteboardStroke[];
   background: WhiteboardBackground;
@@ -50,6 +65,7 @@ interface CollaborativeWhiteboardProps {
   peers: { name: string; mateId: string }[];
   writers: string[];
   writeRequests: WhiteboardWriteRequest[];
+  onFocusPage: (pageId: string) => void;
   onEmitLiveStroke: (live: WhiteboardLiveUpdate) => void;
   onEmitStroke: (stroke: WhiteboardStroke) => void;
   onUpdateStroke: (stroke: WhiteboardStroke) => void;
@@ -72,6 +88,9 @@ interface CollaborativeWhiteboardProps {
 const LOGICAL_W = 1280;
 const LOGICAL_H = 720;
 const PDF_FOOTER_H = 28;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.25;
 
 const PALETTE = [
   "#F5F5F7",
@@ -81,6 +100,23 @@ const PALETTE = [
   "#A1A1AA",
   "#52525B",
   "#09090B",
+];
+
+const TEXT_COLOR_SWATCHES = [
+  "#F5F5F7",
+  "#09090B",
+  "#EF233C",
+  "#FACC15",
+  "#38BDF8",
+  "#4ADE80",
+];
+
+const HIGHLIGHT_SWATCHES = [
+  { label: "None", value: "" },
+  { label: "Gold", value: "rgba(250, 204, 21, 0.34)" },
+  { label: "Red", value: "rgba(239, 35, 60, 0.3)" },
+  { label: "Sky", value: "rgba(56, 189, 248, 0.28)" },
+  { label: "Green", value: "rgba(74, 222, 128, 0.28)" },
 ];
 
 const FONT_SIZES = [14, 18, 22, 28, 36, 48];
@@ -396,12 +432,15 @@ interface WhiteboardPageCanvasProps {
   pageStrokes: WhiteboardStroke[];
   livePageStrokes: WhiteboardStroke[];
   background: WhiteboardBackground;
-  tool: WhiteboardTool;
+  tool: LocalWhiteboardTool;
   color: string;
   width: number;
   selfMateId: string;
+  isPanning: boolean;
   registerCanvas: (pageId: string, el: HTMLCanvasElement | null) => void;
+  registerPageElement: (pageId: string, el: HTMLDivElement | null) => void;
   onActivatePage: (pageId: string) => void;
+  onPanPointerDown: (e: React.PointerEvent<HTMLElement>) => void;
   onEmitLiveStroke: (live: WhiteboardLiveUpdate) => void;
   onEmitStroke: (stroke: WhiteboardStroke) => void;
   onUpdateStroke: (stroke: WhiteboardStroke) => void;
@@ -423,8 +462,11 @@ function WhiteboardPageCanvas({
   color,
   width,
   selfMateId,
+  isPanning,
   registerCanvas,
+  registerPageElement,
   onActivatePage,
+  onPanPointerDown,
   onEmitLiveStroke,
   onEmitStroke,
   onUpdateStroke,
@@ -671,9 +713,45 @@ function WhiteboardPageCanvas({
     });
   };
 
+  const setWrapperRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      registerPageElement(page.id, el);
+    },
+    [page.id, registerPageElement]
+  );
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Cancel active drawing cleanly if a 2nd finger lands for pinch-zoom on mobile
+    if (!e.isPrimary) {
+      if (isDrawingRef.current) {
+        isDrawingRef.current = false;
+        if (liveRafRef.current !== null) {
+          cancelAnimationFrame(liveRafRef.current);
+          liveRafRef.current = null;
+        }
+        unsentPointsRef.current = [];
+        latestShapeEndRef.current = null;
+        const abandoned = draftStrokeRef.current;
+        draftStrokeRef.current = null;
+        setDraftStroke(null);
+        if (abandoned) {
+          onEmitLiveStroke({
+            action: "end",
+            strokeId: abandoned.id,
+            pageId: page.id,
+            authorMateId: selfMateId,
+          });
+        }
+      }
+      return;
+    }
+
+    if (!canWrite || tool === "hand") {
+      onPanPointerDown(e);
+      return;
+    }
+
     onActivatePage(page.id);
-    if (!canWrite) return;
     const pt = toLogicalPoint(e);
 
     if (editingRef.current) {
@@ -766,7 +844,7 @@ function WhiteboardPageCanvas({
   };
 
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!canWrite) return;
+    if (!canWrite || tool === "hand") return;
     const pt = toLogicalPoint(e);
     const hit = findTextAtPoint(pt);
     if (hit) {
@@ -928,27 +1006,51 @@ function WhiteboardPageCanvas({
 
   const textOverlays = pageStrokes.filter((s) => s.tool === "text" && s.start && s.text);
 
+  const effectiveTool: LocalWhiteboardTool = !canWrite ? "hand" : tool;
+  const cursorClass =
+    effectiveTool === "hand"
+      ? isPanning
+        ? "cursor-grabbing"
+        : "cursor-grab"
+      : effectiveTool === "text"
+      ? "cursor-text"
+      : "cursor-crosshair";
+  const touchActionClass =
+    effectiveTool === "hand" ? "touch-pan-x touch-pan-y" : "touch-none";
+  const alignToolbarRight = activeStart.x > LOGICAL_W * 0.52;
+
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-2">
+    <div ref={setWrapperRef} className="w-full space-y-2">
       {/* Page Header Strip */}
       <div className="flex items-center justify-between px-1">
-        <button
-          type="button"
-          onClick={() => onActivatePage(page.id)}
-          className="inline-flex items-center gap-2.5 text-left"
-        >
-          <span className="font-mono text-[11px] font-semibold tracking-wider text-[#F5F5F7]">
-            PAGE {String(index + 1).padStart(2, "0")}
-          </span>
-          <span className="font-mono text-[10px] text-[#5E5E69]">
-            {pageStrokes.length} {pageStrokes.length === 1 ? "item" : "items"}
-          </span>
-          {isActive && (
-            <span className="px-1.5 py-0.5 rounded bg-[#EF233C]/15 border border-[#EF233C]/40 font-mono text-[9px] uppercase tracking-wider text-[#EF233C]">
-              Active
+        {canWrite ? (
+          <button
+            type="button"
+            onClick={() => onActivatePage(page.id)}
+            className="inline-flex items-center gap-2.5 text-left"
+          >
+            <span className="font-mono text-[11px] font-semibold tracking-wider text-[#F5F5F7]">
+              PAGE {String(index + 1).padStart(2, "0")}
             </span>
-          )}
-        </button>
+            <span className="font-mono text-[10px] text-[#5E5E69]">
+              {pageStrokes.length} {pageStrokes.length === 1 ? "item" : "items"}
+            </span>
+            {isActive && (
+              <span className="px-1.5 py-0.5 rounded bg-[#EF233C]/15 border border-[#EF233C]/40 font-mono text-[9px] uppercase tracking-wider text-[#EF233C]">
+                Active
+              </span>
+            )}
+          </button>
+        ) : (
+          <div className="inline-flex items-center gap-2.5 text-left">
+            <span className="font-mono text-[11px] font-semibold tracking-wider text-[#F5F5F7]">
+              PAGE {String(index + 1).padStart(2, "0")}
+            </span>
+            <span className="font-mono text-[10px] text-[#5E5E69]">
+              {pageStrokes.length} {pageStrokes.length === 1 ? "item" : "items"}
+            </span>
+          </div>
+        )}
 
         {canWrite && (
           <div className="flex items-center gap-1.5">
@@ -986,7 +1088,7 @@ function WhiteboardPageCanvas({
       <div
         ref={containerRef}
         className={`relative rounded-xl overflow-visible transition-colors border ${
-          isActive ? "border-[#EF233C]/45 shadow-ember-rim" : "border-white/[0.08]"
+          isActive && canWrite ? "border-[#EF233C]/45 shadow-ember-rim" : "border-white/[0.08]"
         }`}
       >
         <div className="rounded-xl overflow-hidden">
@@ -999,13 +1101,7 @@ function WhiteboardPageCanvas({
             onPointerUp={finishStroke}
             onPointerCancel={finishStroke}
             onDoubleClick={handleCanvasDoubleClick}
-            className={`w-full h-auto block aspect-video touch-none ${
-              !canWrite
-                ? "cursor-default"
-                : tool === "text"
-                ? "cursor-text"
-                : "cursor-crosshair"
-            }`}
+            className={`w-full h-auto block aspect-video select-none ${touchActionClass} ${cursorClass}`}
           />
         </div>
 
@@ -1038,7 +1134,7 @@ function WhiteboardPageCanvas({
             );
           })}
 
-        {/* Active Inline Text Editor + Font Type & Size Dropdown Toolbar */}
+        {/* Active Inline Text Editor + Full Professional Formatting Toolbar */}
         {editing && activeEditStyle && (
           <div
             ref={editorContainerRef}
@@ -1049,7 +1145,7 @@ function WhiteboardPageCanvas({
             }}
             className="absolute z-30"
           >
-            {/* Compact Toolbar: Drag Handle + Font Type & Font Size Dropdowns + Delete/Done */}
+            {/* Floating Rich-Text Formatting Toolbar */}
             <div
               onMouseDown={(e) => {
                 const target = e.target as HTMLElement;
@@ -1061,8 +1157,10 @@ function WhiteboardPageCanvas({
               style={{
                 bottom: toolbarBelow ? "auto" : "calc(100% + 8px)",
                 top: toolbarBelow ? "calc(100% + 8px)" : "auto",
+                left: alignToolbarRight ? "auto" : 0,
+                right: alignToolbarRight ? 0 : "auto",
               }}
-              className="absolute left-0 z-40 w-max max-w-[min(90vw,360px)] rounded-xl bg-[#141418]/95 backdrop-blur-md border border-white/[0.14] shadow-2xl p-1.5 flex items-center gap-1.5"
+              className="absolute z-40 w-max max-w-[min(calc(100vw-2rem),560px)] rounded-xl bg-[#141418]/95 backdrop-blur-md border border-white/[0.16] shadow-2xl p-1.5 flex flex-wrap items-center gap-1"
             >
               {/* Drag Grab Handle */}
               <div
@@ -1076,7 +1174,7 @@ function WhiteboardPageCanvas({
                     origY: activeStart.y,
                   };
                 }}
-                className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21] cursor-grab active:cursor-grabbing"
+                className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21] cursor-grab active:cursor-grabbing touch-none"
                 title="Drag to move annotation"
               >
                 <GripHorizontal className="w-3.5 h-3.5" />
@@ -1101,7 +1199,7 @@ function WhiteboardPageCanvas({
                   }
                   commitEditing(editing);
                 }}
-                className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.12] text-xs font-medium text-[#F5F5F7] focus:outline-none focus:border-[#FACC15]/60"
+                className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.12] text-[11px] font-medium text-[#F5F5F7] focus:outline-none focus:border-[#FACC15]/60"
                 title="Font type"
                 aria-label="Font type"
               >
@@ -1127,7 +1225,7 @@ function WhiteboardPageCanvas({
                   }
                   commitEditing(editing);
                 }}
-                className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.12] font-mono text-xs text-[#F5F5F7] focus:outline-none focus:border-[#FACC15]/60"
+                className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.12] font-mono text-[11px] text-[#F5F5F7] focus:outline-none focus:border-[#FACC15]/60"
                 title="Font size"
                 aria-label="Font size"
               >
@@ -1140,7 +1238,194 @@ function WhiteboardPageCanvas({
 
               <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
 
-              {/* Delete / Commit */}
+              {/* Bold / Italic / Underline / Strikethrough */}
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ bold: !activeEditStyle.bold })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.bold
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Bold (Ctrl+B)"
+                aria-label="Bold"
+              >
+                <Bold className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ italic: !activeEditStyle.italic })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.italic
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Italic (Ctrl+I)"
+                aria-label="Italic"
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextStyle({ underline: !activeEditStyle.underline })
+                }
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.underline
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Underline (Ctrl+U)"
+                aria-label="Underline"
+              >
+                <Underline className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextStyle({ strikethrough: !activeEditStyle.strikethrough })
+                }
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.strikethrough
+                    ? "bg-[#EF233C] text-white"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                }`}
+                title="Strikethrough"
+                aria-label="Strikethrough"
+              >
+                <Strikethrough className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Alignment & Bullet List */}
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ align: "left" })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.align === "left"
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Align Left"
+                aria-label="Align Left"
+              >
+                <AlignLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ align: "center" })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.align === "center"
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Align Center"
+                aria-label="Align Center"
+              >
+                <AlignCenter className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTextStyle({ align: "right" })}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.align === "right"
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Align Right"
+                aria-label="Align Right"
+              >
+                <AlignRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextStyle({ bulletList: !activeEditStyle.bulletList })
+                }
+                className={`p-1.5 rounded-lg transition-colors ${
+                  activeEditStyle.bulletList
+                    ? "bg-[#1B1B21] text-[#FACC15]"
+                    : "text-[#9E9EA9] hover:text-[#F5F5F7]"
+                }`}
+                title="Bullet List"
+                aria-label="Bullet List"
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Text Color Swatches */}
+              <div className="flex items-center gap-1 px-0.5" title="Text color">
+                {TEXT_COLOR_SWATCHES.map((tc) => (
+                  <button
+                    key={tc}
+                    type="button"
+                    onClick={() =>
+                      updateEditingStroke((prev) => ({ ...prev, color: tc }), true)
+                    }
+                    style={{ backgroundColor: tc }}
+                    className={`w-3.5 h-3.5 rounded-full border transition-transform ${
+                      editing.stroke.color === tc
+                        ? "border-[#FACC15] scale-125"
+                        : "border-white/25"
+                    }`}
+                    aria-label={`Text color ${tc}`}
+                  />
+                ))}
+              </div>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Highlight Swatches */}
+              <div className="flex items-center gap-1 px-0.5" title="Highlight color">
+                {HIGHLIGHT_SWATCHES.map((hl) => (
+                  <button
+                    key={hl.label}
+                    type="button"
+                    onClick={() => updateTextStyle({ highlightColor: hl.value })}
+                    style={{
+                      backgroundColor: hl.value || "transparent",
+                    }}
+                    className={`w-3.5 h-3.5 rounded border text-[8px] flex items-center justify-center ${
+                      activeEditStyle.highlightColor === hl.value
+                        ? "border-[#FACC15] scale-110"
+                        : "border-white/25"
+                    }`}
+                    title={`Highlight: ${hl.label}`}
+                    aria-label={`Highlight ${hl.label}`}
+                  >
+                    {!hl.value && <span className="text-[#5E5E69]">×</span>}
+                  </button>
+                ))}
+              </div>
+
+              <div className="w-px h-4 bg-white/[0.1] mx-0.5" />
+
+              {/* Duplicate / Delete / Commit */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!editing.stroke.text?.trim()) return;
+                  const clone: WhiteboardStroke = {
+                    ...editing.stroke,
+                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    start: {
+                      x: Math.min(LOGICAL_W - activeEditStyle.boxWidth - 10, activeStart.x + 24),
+                      y: Math.min(LOGICAL_H - 60, activeStart.y + 24),
+                    },
+                  };
+                  commitEditing(editing);
+                  onEmitStroke(clone);
+                  openExistingText(clone);
+                }}
+                className="p-1.5 rounded-lg text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21]"
+                title="Duplicate annotation"
+                aria-label="Duplicate annotation"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1185,7 +1470,16 @@ function WhiteboardPageCanvas({
                 }}
                 onKeyDown={(e) => {
                   e.stopPropagation();
-                  if (((e.ctrlKey || e.metaKey) && e.key === "Enter") || e.key === "Escape") {
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+                    e.preventDefault();
+                    updateTextStyle({ bold: !activeEditStyle.bold });
+                  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") {
+                    e.preventDefault();
+                    updateTextStyle({ italic: !activeEditStyle.italic });
+                  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "u") {
+                    e.preventDefault();
+                    updateTextStyle({ underline: !activeEditStyle.underline });
+                  } else if (((e.ctrlKey || e.metaKey) && e.key === "Enter") || e.key === "Escape") {
                     e.preventDefault();
                     commitEditing(editing);
                   }
@@ -1249,6 +1543,7 @@ export function CollaborativeWhiteboard({
   roomCode,
   roomTitle,
   pages,
+  syncedActivePageId,
   strokes,
   liveStrokes,
   background,
@@ -1260,6 +1555,7 @@ export function CollaborativeWhiteboard({
   peers,
   writers,
   writeRequests,
+  onFocusPage,
   onEmitLiveStroke,
   onEmitStroke,
   onUpdateStroke,
@@ -1278,19 +1574,61 @@ export function CollaborativeWhiteboard({
   onAskAiWithBoard,
   onClose,
 }: CollaborativeWhiteboardProps) {
-  const [tool, setTool] = useState<WhiteboardTool>("pen");
+  const [tool, setTool] = useState<LocalWhiteboardTool>("pen");
   const [color, setColor] = useState("#F5F5F7");
   const [width, setWidth] = useState(3);
-  const [activePageId, setActivePageId] = useState(pages[0]?.id || "page-1");
+  const [activePageId, setActivePageId] = useState(
+    syncedActivePageId || pages[0]?.id || "page-1"
+  );
+  const [zoom, setZoom] = useState(1);
+  const [isPanning, setIsPanning] = useState(false);
   const [accessPanelOpen, setAccessPanelOpen] = useState(false);
 
   const canvasMapRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const pageWrapperRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const prevPageCountRef = useRef(pages.length);
+  const zoomRef = useRef(1);
+  const lastFollowedPageRef = useRef(syncedActivePageId);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  const handleWriterFocusPage = useCallback(
+    (pageId: string) => {
+      setActivePageId(pageId);
+      if (canWrite && pageId !== lastFollowedPageRef.current) {
+        lastFollowedPageRef.current = pageId;
+        onFocusPage(pageId);
+      }
+    },
+    [canWrite, onFocusPage]
+  );
+
+  // Follow writer's active page smoothly on participant boards (without blocking manual scroll)
+  useEffect(() => {
+    if (!syncedActivePageId) return;
+    setActivePageId(syncedActivePageId);
+    if (!canWrite && syncedActivePageId !== lastFollowedPageRef.current) {
+      lastFollowedPageRef.current = syncedActivePageId;
+      const el = scrollContainerRef.current;
+      const pageEl = pageWrapperRefs.current.get(syncedActivePageId);
+      if (el && pageEl) {
+        el.scrollTo({
+          top: Math.max(0, pageEl.offsetTop - 16),
+          behavior: "smooth",
+        });
+      }
+    } else if (canWrite) {
+      lastFollowedPageRef.current = syncedActivePageId;
+    }
+  }, [syncedActivePageId, canWrite, pages.length]);
 
   useEffect(() => {
     if (!pages.some((p) => p.id === activePageId)) {
-      setActivePageId(pages[pages.length - 1]?.id || "page-1");
+      const fallback = pages[pages.length - 1]?.id || "page-1";
+      setActivePageId(fallback);
     }
     if (pages.length > prevPageCountRef.current) {
       const newest = pages[pages.length - 1];
@@ -1298,7 +1636,10 @@ export function CollaborativeWhiteboard({
         setActivePageId(newest.id);
         setTimeout(() => {
           const el = scrollContainerRef.current;
-          if (el) {
+          const pageEl = pageWrapperRefs.current.get(newest.id);
+          if (el && pageEl) {
+            el.scrollTo({ top: Math.max(0, pageEl.offsetTop - 16), behavior: "smooth" });
+          } else if (el) {
             el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
           }
         }, 60);
@@ -1314,6 +1655,130 @@ export function CollaborativeWhiteboard({
     },
     []
   );
+
+  const registerPageElement = useCallback(
+    (pageId: string, el: HTMLDivElement | null) => {
+      if (el) pageWrapperRefs.current.set(pageId, el);
+      else pageWrapperRefs.current.delete(pageId);
+    },
+    []
+  );
+
+  const adjustZoom = useCallback((next: number) => {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 100) / 100));
+    zoomRef.current = clamped;
+    setZoom(clamped);
+  }, []);
+
+  // Desktop mouse hand-cursor drag panning
+  const handlePanPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "touch") return; // mobile uses native 1-finger touch-pan-x/y + 2-finger pinch
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origLeft = el.scrollLeft;
+    const origTop = el.scrollTop;
+    setIsPanning(true);
+
+    const onMove = (ev: PointerEvent) => {
+      el.scrollLeft = origLeft - (ev.clientX - startX);
+      el.scrollTop = origTop - (ev.clientY - startY);
+    };
+    const onUp = () => {
+      setIsPanning(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
+  // Traditional Mobile Touchscreen 2-Finger Pinch-to-Zoom + Panning & Trackpad Ctrl+Wheel Zoom
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+    let pinchStartMidX = 0;
+    let pinchStartMidY = 0;
+    let pinchStartScrollLeft = 0;
+    let pinchStartScrollTop = 0;
+
+    const getTouchDist = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        pinchStartDist = Math.max(1, getTouchDist(e.touches[0], e.touches[1]));
+        pinchStartZoom = zoomRef.current;
+        pinchStartMidX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        pinchStartMidY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        pinchStartScrollLeft = el.scrollLeft;
+        pinchStartScrollTop = el.scrollTop;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDist > 0) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        const nextZoom = Math.min(
+          MAX_ZOOM,
+          Math.max(MIN_ZOOM, Math.round(pinchStartZoom * (dist / pinchStartDist) * 100) / 100)
+        );
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+
+        const rect = el.getBoundingClientRect();
+        const anchorX = pinchStartMidX - rect.left + pinchStartScrollLeft;
+        const anchorY = pinchStartMidY - rect.top + pinchStartScrollTop;
+        const scaleRatio = nextZoom / Math.max(MIN_ZOOM, pinchStartZoom);
+
+        zoomRef.current = nextZoom;
+        setZoom(nextZoom);
+        requestAnimationFrame(() => {
+          el.scrollLeft = Math.max(
+            0,
+            anchorX * scaleRatio - (midX - rect.left)
+          );
+          el.scrollTop = Math.max(
+            0,
+            anchorY * scaleRatio - (midY - rect.top)
+          );
+        });
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDist = 0;
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = -e.deltaY * 0.0025;
+        adjustZoom(zoomRef.current + delta);
+      }
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [adjustZoom]);
 
   const strokesByPage = useMemo(() => {
     const map = new Map<string, WhiteboardStroke[]>();
@@ -1448,10 +1913,11 @@ export function CollaborativeWhiteboard({
   };
 
   const tools: {
-    id: WhiteboardTool;
+    id: LocalWhiteboardTool;
     icon: React.ComponentType<{ className?: string }>;
     label: string;
   }[] = [
+    { id: "hand", icon: Hand, label: "Drag / Pan Board (Hand)" },
     { id: "pen", icon: Pen, label: "Pen" },
     { id: "highlighter", icon: Highlighter, label: "Highlighter" },
     { id: "eraser", icon: Eraser, label: "Eraser" },
@@ -1552,6 +2018,38 @@ export function CollaborativeWhiteboard({
         )}
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Zoom In / Out + Reset Controls */}
+          <div className="inline-flex items-center rounded-lg bg-[#0E0E11] border border-white/[0.08] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => adjustZoom(zoom - ZOOM_STEP)}
+              disabled={zoom <= MIN_ZOOM}
+              className="p-1.5 text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21] disabled:opacity-35 transition-colors"
+              title="Zoom Out"
+              aria-label="Zoom Out"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(1)}
+              className="px-2 py-1 font-mono text-[10px] text-[#F5F5F7] hover:text-[#FACC15] border-x border-white/[0.08]"
+              title="Reset Zoom to 100%"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(zoom + ZOOM_STEP)}
+              disabled={zoom >= MAX_ZOOM}
+              className="p-1.5 text-[#9E9EA9] hover:text-[#F5F5F7] hover:bg-[#1B1B21] disabled:opacity-35 transition-colors"
+              title="Zoom In"
+              aria-label="Zoom In"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           <span className="px-2 py-1 rounded-lg bg-[#0E0E11] border border-white/[0.08] font-mono text-[10px] text-[#9E9EA9]">
             PG {activePageIndex + 1}/{pages.length}
           </span>
@@ -1794,50 +2292,65 @@ export function CollaborativeWhiteboard({
         </div>
       )}
 
-      {/* Scrollable Vertical Multi-Page Canvas Stack (always scrollable for all participants) */}
+      {/* Scrollable + Pinch-Zoomable & Hand-Draggable Multi-Page Canvas Viewport */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 bg-[#070709]"
+        className={`relative flex-1 min-h-0 overflow-auto p-3 sm:p-6 bg-[#070709] ${
+          !canWrite || tool === "hand" ? (isPanning ? "cursor-grabbing" : "cursor-grab") : ""
+        }`}
       >
-        {pages.map((page, idx) => (
-          <WhiteboardPageCanvas
-            key={page.id}
-            page={page}
-            index={idx}
-            totalPages={pages.length}
-            isActive={page.id === activePageId}
-            canWrite={canWrite}
-            pageStrokes={strokesByPage.get(page.id) ?? []}
-            livePageStrokes={liveStrokesByPage.get(page.id) ?? []}
-            background={background}
-            tool={tool}
-            color={color}
-            width={width}
-            selfMateId={selfMateId}
-            registerCanvas={registerCanvas}
-            onActivatePage={setActivePageId}
-            onEmitLiveStroke={onEmitLiveStroke}
-            onEmitStroke={onEmitStroke}
-            onUpdateStroke={onUpdateStroke}
-            onDeleteStroke={onDeleteStroke}
-            onClearPage={onClearPage}
-            onDeletePage={onDeletePage}
-          />
-        ))}
+        <div
+          style={{
+            width: `${zoom * 100}%`,
+            maxWidth: `${Math.round(1024 * zoom)}px`,
+            marginLeft: "auto",
+            marginRight: "auto",
+          }}
+          className="space-y-6"
+        >
+          {pages.map((page, idx) => (
+            <WhiteboardPageCanvas
+              key={page.id}
+              page={page}
+              index={idx}
+              totalPages={pages.length}
+              isActive={page.id === activePageId}
+              canWrite={canWrite}
+              pageStrokes={strokesByPage.get(page.id) ?? []}
+              livePageStrokes={liveStrokesByPage.get(page.id) ?? []}
+              background={background}
+              tool={tool}
+              color={color}
+              width={width}
+              selfMateId={selfMateId}
+              isPanning={isPanning}
+              registerCanvas={registerCanvas}
+              registerPageElement={registerPageElement}
+              onActivatePage={handleWriterFocusPage}
+              onPanPointerDown={handlePanPointerDown}
+              onEmitLiveStroke={onEmitLiveStroke}
+              onEmitStroke={onEmitStroke}
+              onUpdateStroke={onUpdateStroke}
+              onDeleteStroke={onDeleteStroke}
+              onClearPage={onClearPage}
+              onDeletePage={onDeletePage}
+            />
+          ))}
 
-        {/* Bottom Scroll Action: Add Next Page (Host / Approved Writers only) */}
-        {canWrite && (
-          <div className="w-full max-w-5xl mx-auto pb-4">
-            <button
-              type="button"
-              onClick={onAddPage}
-              className="w-full py-4 rounded-xl border border-dashed border-white/[0.14] hover:border-[#FACC15]/50 bg-[#0E0E11] hover:bg-[#141418] text-xs font-medium text-[#9E9EA9] hover:text-[#F5F5F7] inline-flex items-center justify-center gap-2 transition-colors"
-            >
-              <Plus className="w-4 h-4 text-[#FACC15]" />
-              <span>Add Page {pages.length + 1}</span>
-            </button>
-          </div>
-        )}
+          {/* Bottom Scroll Action: Add Next Page (Host / Approved Writers only) */}
+          {canWrite && (
+            <div className="w-full max-w-5xl mx-auto pb-4">
+              <button
+                type="button"
+                onClick={onAddPage}
+                className="w-full py-4 rounded-xl border border-dashed border-white/[0.14] hover:border-[#FACC15]/50 bg-[#0E0E11] hover:bg-[#141418] text-xs font-medium text-[#9E9EA9] hover:text-[#F5F5F7] inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Plus className="w-4 h-4 text-[#FACC15]" />
+                <span>Add Page {pages.length + 1}</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

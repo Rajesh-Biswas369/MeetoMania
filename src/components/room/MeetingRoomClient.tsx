@@ -233,6 +233,7 @@ export function MeetingRoomClient({
   const [wbPages, setWbPages] = useState<WhiteboardPage[]>([
     { id: "page-1", title: "Page 1" },
   ]);
+  const [wbActivePageId, setWbActivePageId] = useState("page-1");
   const [wbStrokes, setWbStrokes] = useState<WhiteboardStroke[]>([]);
   const [wbLiveStrokes, setWbLiveStrokes] = useState<Record<string, WhiteboardStroke>>({});
   const [wbBg, setWbBg] = useState<WhiteboardBackground>("chalkboard");
@@ -376,6 +377,7 @@ export function MeetingRoomClient({
       studyGoals: StudyGoalItem[];
       chatHistory: ChatMessagePayload[];
       whiteboardPages?: WhiteboardPage[];
+      whiteboardActivePageId?: string;
       whiteboardStrokes: WhiteboardStroke[];
       whiteboardBg: WhiteboardBackground;
     }) => {
@@ -405,6 +407,11 @@ export function MeetingRoomClient({
         data.whiteboardPages && data.whiteboardPages.length > 0
           ? data.whiteboardPages
           : [{ id: "page-1", title: "Page 1" }]
+      );
+      setWbActivePageId(
+        data.whiteboardActivePageId ||
+          data.whiteboardPages?.[0]?.id ||
+          "page-1"
       );
       setWbStrokes(data.whiteboardStrokes ?? []);
       setWbBg(data.whiteboardBg ?? "chalkboard");
@@ -633,15 +640,24 @@ export function MeetingRoomClient({
     };
     const onWbHydrate = (data: {
       pages?: WhiteboardPage[];
+      activePageId?: string;
       strokes: WhiteboardStroke[];
       background: WhiteboardBackground;
     }) => {
       if (data.pages && data.pages.length > 0) {
         setWbPages(data.pages);
       }
+      if (data.activePageId) {
+        setWbActivePageId(data.activePageId);
+      }
       setWbLiveStrokes({});
       setWbStrokes(data.strokes);
       setWbBg(data.background);
+    };
+    const onWbPageFocus = (data: { pageId: string }) => {
+      if (data.pageId) {
+        setWbActivePageId(data.pageId);
+      }
     };
     const onWbBg = (data: { background: WhiteboardBackground }) => {
       setWbBg(data.background);
@@ -710,6 +726,7 @@ export function MeetingRoomClient({
     socket.on("whiteboard:stroke-update", onWbStrokeUpdate);
     socket.on("whiteboard:stroke-delete", onWbStrokeDelete);
     socket.on("whiteboard:hydrate", onWbHydrate);
+    socket.on("whiteboard:page-focus", onWbPageFocus);
     socket.on("whiteboard:bg", onWbBg);
     socket.on("whiteboard:permissions", onWbPermissions);
 
@@ -735,6 +752,7 @@ export function MeetingRoomClient({
       socket.off("whiteboard:stroke-update", onWbStrokeUpdate);
       socket.off("whiteboard:stroke-delete", onWbStrokeDelete);
       socket.off("whiteboard:hydrate", onWbHydrate);
+      socket.off("whiteboard:page-focus", onWbPageFocus);
       socket.off("whiteboard:bg", onWbBg);
       socket.off("whiteboard:permissions", onWbPermissions);
       stopAllMedia();
@@ -1442,6 +1460,7 @@ return (
                     roomCode={roomCode}
                     roomTitle={initialTitle}
                     pages={wbPages}
+                    syncedActivePageId={wbActivePageId}
                     strokes={wbStrokes}
                     liveStrokes={Object.values(wbLiveStrokes)}
                     background={wbBg}
@@ -1453,6 +1472,11 @@ return (
                     peers={peers.map((p) => ({ name: p.name, mateId: p.mateId }))}
                     writers={wbWriters}
                     writeRequests={wbRequests}
+                    onFocusPage={(pageId) => {
+                      if (!canWriteWb) return;
+                      setWbActivePageId(pageId);
+                      getSocket().emit("whiteboard:page-focus", { roomCode, pageId });
+                    }}
                     onEmitLiveStroke={(live) =>
                       getSocket().emit("whiteboard:stroke-live", { roomCode, live })
                     }

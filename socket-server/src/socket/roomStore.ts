@@ -19,6 +19,7 @@ export interface RoomRuntimeState {
   genericTimer: GenericTimerState;
   studyGoals: StudyGoalItem[];
   whiteboardPages: WhiteboardPage[];
+  whiteboardActivePageId: string;
   whiteboardStrokes: WhiteboardStroke[];
   whiteboardRedoStack: WhiteboardStroke[];
   whiteboardBg: WhiteboardBackground;
@@ -60,6 +61,7 @@ export function getOrCreateRoom(roomCode: string): RoomRuntimeState {
       },
       studyGoals: [],
       whiteboardPages: [{ id: "page-1", title: "Page 1" }],
+      whiteboardActivePageId: "page-1",
       whiteboardStrokes: [],
       whiteboardRedoStack: [],
       whiteboardBg: "chalkboard",

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { BrandWordmark } from "@/components/BrandWordmark";
+import { StudioFooter } from "@/components/StudioFooter";
 import { useToast } from "@/components/ToastContext";
 import { extractRoomCode } from "@/lib/mateId";
 import { SlidingNumber } from "@/components/ui/sliding-number";
@@ -200,7 +201,7 @@ export function DashboardClient() {
   const mateId = session?.user?.mateId || "------";
 
   return (
-    <div className="min-h-screen bg-[#070709] text-[#F5F5F7]">
+    <div className="min-h-screen bg-[#070709] text-[#F5F5F7] flex flex-col">
       {/* Command-Style Top Identity Strip */}
       <header className="border-b border-white/[0.06] bg-[#070709]/90 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
@@ -344,7 +345,7 @@ export function DashboardClient() {
         </CommandList>
       </CommandDialog>
 
-      <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-10 space-y-8">
         {/* Study Telemetry Row with SlidingNumber & Gold Highlights */}
         <section className="rounded-2xl bg-[#0E0E11] border border-white/[0.08] grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08]">
           <div className="p-5 flex items-baseline justify-between sm:block">
@@ -472,7 +473,7 @@ export function DashboardClient() {
 
         {/* Bottom Hairline Lists */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="studio-surface rounded-2xl p-6">
+          <div id="recent-rooms" className="studio-surface rounded-2xl p-6">
             <div className="flex items-center justify-between pb-4 border-b border-white/[0.06]">
               <h2 className="text-sm font-semibold tracking-tight text-[#F5F5F7]">
                 Pending Invites
@@ -543,7 +544,7 @@ export function DashboardClient() {
             )}
           </div>
 
-          <div className="studio-surface rounded-2xl p-6">
+          <div id="recent-rooms" className="studio-surface rounded-2xl p-6">
             <div className="flex items-center justify-between pb-4 border-b border-white/[0.06]">
               <h2 className="text-sm font-semibold tracking-tight text-[#F5F5F7]">
                 Recent Study Rooms
@@ -600,6 +601,8 @@ export function DashboardClient() {
           </div>
         </section>
       </main>
+
+      <StudioFooter variant="studio" />
     </div>
   );
 }

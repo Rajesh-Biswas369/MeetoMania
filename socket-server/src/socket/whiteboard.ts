@@ -58,18 +58,46 @@ function scheduleWhiteboardPersist(room: RoomRuntimeState): void {
 function emitHydrate(io: Server, room: RoomRuntimeState): void {
   io.to(`room:${room.roomCode}`).emit("whiteboard:hydrate", {
     pages: room.whiteboardPages,
+    activePageId: room.whiteboardActivePageId,
     strokes: room.whiteboardStrokes,
     background: room.whiteboardBg,
   });
 }
 
+function maybeFocusWriterPage(
+  socket: Socket,
+  room: RoomRuntimeState,
+  pageId?: string
+): void {
+  if (!pageId || room.whiteboardActivePageId === pageId) return;
+  if (!room.whiteboardPages.some((p) => p.id === pageId)) return;
+  room.whiteboardActivePageId = pageId;
+  socket.to(`room:${room.roomCode}`).emit("whiteboard:page-focus", { pageId });
+}
+
 export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
+  socket.on(
+    "whiteboard:page-focus",
+    (payload: { roomCode: string; pageId: string }) => {
+      const room = getRoom(payload.roomCode);
+      if (!room || !payload.pageId) return;
+      if (!canWriteWhiteboard(room, socket)) return;
+      if (!room.whiteboardPages.some((p) => p.id === payload.pageId)) return;
+      if (room.whiteboardActivePageId === payload.pageId) return;
+      room.whiteboardActivePageId = payload.pageId;
+      socket.to(`room:${room.roomCode}`).emit("whiteboard:page-focus", {
+        pageId: payload.pageId,
+      });
+    }
+  );
+
   socket.on(
     "whiteboard:stroke-live",
     (payload: { roomCode: string; live: WhiteboardLiveUpdate }) => {
       const room = getRoom(payload.roomCode);
       if (!room || !payload.live) return;
       if (!canWriteWhiteboard(room, socket)) return;
+      maybeFocusWriterPage(socket, room, payload.live.pageId);
       socket.to(`room:${room.roomCode}`).emit("whiteboard:stroke-live", payload.live);
     }
   );
@@ -80,9 +108,12 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
       const room = getRoom(payload.roomCode);
       if (!room || !payload.stroke) return;
       if (!canWriteWhiteboard(room, socket)) return;
+      const resolvedPageId =
+        payload.stroke.pageId || room.whiteboardPages[0]?.id || "page-1";
+      maybeFocusWriterPage(socket, room, resolvedPageId);
       const stroke: WhiteboardStroke = {
         ...payload.stroke,
-        pageId: payload.stroke.pageId || room.whiteboardPages[0]?.id || "page-1",
+        pageId: resolvedPageId,
       };
       room.whiteboardStrokes.push(stroke);
       room.whiteboardRedoStack = [];
@@ -218,6 +249,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
       title: `Page ${room.whiteboardPages.length + 1}`,
     };
     room.whiteboardPages.push(newPage);
+    room.whiteboardActivePageId = newPage.id;
     emitHydrate(io, room);
   });
 
@@ -234,6 +266,11 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
       room.whiteboardPages = room.whiteboardPages
         .filter((p) => p.id !== payload.pageId)
         .map((p, idx) => ({ ...p, title: `Page ${idx + 1}` }));
+
+      if (!room.whiteboardPages.some((p) => p.id === room.whiteboardActivePageId)) {
+        room.whiteboardActivePageId =
+          room.whiteboardPages[room.whiteboardPages.length - 1]?.id || "page-1";
+      }
 
       room.whiteboardStrokes = room.whiteboardStrokes.filter(
         (s) => (s.pageId || "page-1") !== payload.pageId

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { BrandWordmark } from "@/components/BrandWordmark";
+import { StudioFooter } from "@/components/StudioFooter";
 import { HeroStudioPreview } from "@/components/HeroStudioPreview";
 import { CircularTimerRing } from "@/components/ui/circular-timer-ring";
 import { JsonLd } from "@/components/seo/JsonLd";
@@ -385,65 +386,7 @@ export default async function HomePage() {
         </section>
       </main>
 
-      <footer
-        id="privacy"
-        aria-labelledby="privacy-heading"
-        className="border-t border-white/[0.06] bg-[#070709]"
-      >
-        <div className="max-w-6xl mx-auto px-6 py-10 space-y-8">
-          <div className="rounded-2xl bg-[#0E0E11] border border-white/[0.06] p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="max-w-2xl">
-              <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#FACC15]">
-                GOOGLE OAUTH PRIVACY SUMMARY
-              </p>
-              <h2
-                id="privacy-heading"
-                className="mt-1.5 text-base font-semibold tracking-tight text-[#F5F5F7]"
-              >
-                Privacy &amp; Google Sign-In Data Usage
-              </h2>
-              <p className="mt-2 text-xs text-[#9E9EA9] leading-relaxed">
-                When you continue with Google on Meet-O-Mania, we access only your basic Google
-                profile (name, email address, and profile photo) to authenticate your session,
-                generate your permanent 6-character MM ID, and save room history and study goal
-                checklists. Meet-O-Mania never sells personal data, never displays third-party ads,
-                and transmits live video and audio directly over peer-to-peer WebRTC connections.
-              </p>
-            </div>
-            <div className="shrink-0 flex flex-wrap gap-3">
-              <Link
-                href={session ? "/dashboard" : "/login"}
-                className="px-4 py-2.5 rounded-xl bg-fiery text-xs font-semibold text-white"
-              >
-                {session ? "Go to Study Dashboard" : "Sign In with Google"}
-              </Link>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-white/[0.06]">
-            <Link href="/" aria-label="Return to Meet-O-Mania homepage">
-              <BrandWordmark size="sm" />
-            </Link>
-            <div className="flex flex-wrap items-center gap-6 text-xs text-[#9E9EA9]">
-              <a href="#engine" className="hover:text-[#F5F5F7] transition-colors">
-                Study Room Features
-              </a>
-              <a href="#how-it-works" className="hover:text-[#F5F5F7] transition-colors">
-                How Meet-O-Mania Works
-              </a>
-              <a href="#faq" className="hover:text-[#F5F5F7] transition-colors">
-                Study Room FAQ
-              </a>
-              <Link href="/login" className="hover:text-[#F5F5F7] transition-colors">
-                Google Sign-In
-              </Link>
-              <Link href="/dashboard" className="hover:text-[#F5F5F7] transition-colors">
-                Studio Dashboard
-              </Link>
-            </div>
-          </div>
-        </div>
-      </footer>
+      <StudioFooter variant="landing" isAuthenticated={Boolean(session)} />
     </div>
   );
 }
