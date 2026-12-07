@@ -132,6 +132,7 @@ export function registerWhiteboardHandlers(io: Server, socket: Socket): void {
         ...payload.stroke,
         pageId: payload.stroke.pageId || room.whiteboardPages[0]?.id || "page-1",
       };
+      maybeFocusWriterPage(socket, room, updated.pageId);
       const idx = room.whiteboardStrokes.findIndex((s) => s.id === updated.id);
       if (idx >= 0) {
         room.whiteboardStrokes[idx] = updated;

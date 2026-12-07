@@ -1544,6 +1544,8 @@ return (
                       setPendingBoardSnapshot(base64Png);
                       setAiOpen(true);
                     }}
+                    isEnlarged={allTilesHidden}
+                    onToggleEnlarge={() => setAllTilesHidden((v) => !v)}
                     onClose={() => {
                       setLocalWbOpen(false);
                       if (canWriteWb) handleSetStage("none");

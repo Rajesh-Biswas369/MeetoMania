@@ -29,6 +29,8 @@ import {
   Italic,
   List,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   Pen,
   Plus,
@@ -82,6 +84,8 @@ interface CollaborativeWhiteboardProps {
   onRevokeWrite: (targetMateId: string) => void;
   onRevokeAllWrite: () => void;
   onAskAiWithBoard: (base64Png: string) => void;
+  isEnlarged: boolean;
+  onToggleEnlarge: () => void;
   onClose: () => void;
 }
 
@@ -1036,7 +1040,8 @@ function WhiteboardPageCanvas({
               {pageStrokes.length} {pageStrokes.length === 1 ? "item" : "items"}
             </span>
             {isActive && (
-              <span className="px-1.5 py-0.5 rounded bg-[#EF233C]/15 border border-[#EF233C]/40 font-mono text-[9px] uppercase tracking-wider text-[#EF233C]">
+              <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-[#EF233C]/15 border border-[#EF233C]/40 font-mono text-[9px] uppercase tracking-wider text-[#EF233C]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#EF233C]" />
                 Active
               </span>
             )}
@@ -1049,6 +1054,16 @@ function WhiteboardPageCanvas({
             <span className="font-mono text-[10px] text-[#5E5E69]">
               {pageStrokes.length} {pageStrokes.length === 1 ? "item" : "items"}
             </span>
+            {isActive && (
+              <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-[#EF233C]/15 border border-[#EF233C]/40 font-mono text-[9px] uppercase tracking-wider text-[#EF233C]">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full bg-[#EF233C] ${
+                    livePageStrokes.length > 0 ? "animate-ping" : ""
+                  }`}
+                />
+                {livePageStrokes.length > 0 ? "Writing Live" : "Active"}
+              </span>
+            )}
           </div>
         )}
 
@@ -1088,7 +1103,7 @@ function WhiteboardPageCanvas({
       <div
         ref={containerRef}
         className={`relative rounded-xl overflow-visible transition-colors border ${
-          isActive && canWrite ? "border-[#EF233C]/45 shadow-ember-rim" : "border-white/[0.08]"
+          isActive ? "border-[#EF233C]/45 shadow-ember-rim" : "border-white/[0.08]"
         }`}
       >
         <div className="rounded-xl overflow-hidden">
@@ -1572,6 +1587,8 @@ export function CollaborativeWhiteboard({
   onRevokeWrite,
   onRevokeAllWrite,
   onAskAiWithBoard,
+  isEnlarged,
+  onToggleEnlarge,
   onClose,
 }: CollaborativeWhiteboardProps) {
   const [tool, setTool] = useState<LocalWhiteboardTool>("pen");
@@ -2230,6 +2247,34 @@ export function CollaborativeWhiteboard({
           )}
 
           <button
+            type="button"
+            onClick={onToggleEnlarge}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+              isEnlarged
+                ? "bg-[#FACC15]/15 border-[#FACC15]/50 text-[#FACC15]"
+                : "bg-[#1B1B21] hover:bg-[#24242C] border-white/[0.1] text-[#F5F5F7]"
+            }`}
+            title={
+              isEnlarged
+                ? "Restore participant video sidebars"
+                : "Hide video tiles & enlarge Whiteboard locally"
+            }
+            aria-label={isEnlarged ? "Restore Whiteboard layout" : "Enlarge Whiteboard"}
+          >
+            {isEnlarged ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline font-mono text-[11px]">Restore</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline font-mono text-[11px]">Enlarge</span>
+              </>
+            )}
+          </button>
+
+          <button
             onClick={handleDownloadPdf}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1B1B21] hover:bg-[#24242C] border border-white/[0.1] text-xs font-medium text-[#FACC15] transition-colors"
             title="Download PDF"
@@ -2314,7 +2359,11 @@ export function CollaborativeWhiteboard({
               page={page}
               index={idx}
               totalPages={pages.length}
-              isActive={page.id === activePageId}
+              isActive={
+                canWrite
+                  ? page.id === activePageId
+                  : page.id === (syncedActivePageId || activePageId)
+              }
               canWrite={canWrite}
               pageStrokes={strokesByPage.get(page.id) ?? []}
               livePageStrokes={liveStrokesByPage.get(page.id) ?? []}
